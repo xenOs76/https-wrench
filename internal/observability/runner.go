@@ -210,6 +210,12 @@ func (r *Runner) applyLoggingUpdate(newLogging LoggingConfig) {
 
 // applyNewConfig validates and applies reloaded configuration, rejecting runtime modifications to immutable settings.
 func (r *Runner) applyNewConfig(newCfg *Config, newReqMeta *requests.RequestsMetaConfig) error {
+	if newReqMeta != nil {
+		if err := requests.ValidateRequestConfigs(newReqMeta.Requests); err != nil {
+			return fmt.Errorf("observability: invalid requests config: %w", err)
+		}
+	}
+
 	if newCfg != nil {
 		if err := r.validateReloadConfig(newCfg); err != nil {
 			return err

@@ -11,9 +11,7 @@ on:
       - main
 
 permissions:
-  contents: write
-  id-token: write
-  attestations: write
+  contents: read
 
 env:
   CGO_ENABLED: 0
@@ -226,6 +224,10 @@ jobs:
     if: startsWith(github.ref, 'refs/tags/')
     name: GoReleaser release
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
     needs:
       - code-checks
       - devenv_tests

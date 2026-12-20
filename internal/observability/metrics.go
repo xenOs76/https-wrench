@@ -453,6 +453,7 @@ func (m *Metrics) recordBodySHA256Match(
 	rd requests.ResponseData,
 ) {
 	if respRes.BodySHA256Matched == nil {
+		m.probeBodySHA256Match.DeleteLabelValues(reqName, host, uri)
 		return
 	}
 
@@ -615,6 +616,12 @@ func (m *Metrics) recordSingleCertificate(reqName, host string, cert certinfo.Ce
 	m.sslCertValid.WithLabelValues(
 		reqName, host, chainIndexStr,
 	).Set(validVal)
+
+	m.sslCertInfo.DeletePartialMatch(prometheus.Labels{
+		"request_name": reqName,
+		"host":         host,
+		"chain_index":  chainIndexStr,
+	})
 
 	if cert.PublicKeyAlgorithm != "" || cert.SignatureAlgorithm != "" {
 		m.sslCertInfo.WithLabelValues(

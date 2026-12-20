@@ -266,6 +266,24 @@ requests:
 	require.NotEmpty(t, out["errors"])
 }
 
+func TestValidateRequestsConfig_invalidBodySHA256(t *testing.T) {
+	t.Parallel()
+
+	yaml := `verbose: true
+requests:
+  - name: example
+    responseBodySHA256: "   "
+    hosts:
+      - name: www.example.com
+        uriList:
+          - /
+`
+
+	out := callValidateTool(t, yaml)
+	require.False(t, out["valid"].(bool))
+	require.NotEmpty(t, out["errors"])
+}
+
 func TestBuildCLICommand_certinfo(t *testing.T) {
 	t.Parallel()
 

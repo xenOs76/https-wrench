@@ -318,3 +318,15 @@ func TestViewBodySHA256Node(t *testing.T) {
 		assert.Equal(t, view.ToneCrit, kv.Tone)
 	})
 }
+
+func TestValidateResponseBodySHA256(t *testing.T) {
+	t.Parallel()
+
+	require.NoError(t, ValidateResponseBodySHA256(""))
+	require.NoError(t, ValidateResponseBodySHA256(strings.Repeat("a", 64)))
+	require.NoError(t, ValidateResponseBodySHA256("  "+strings.Repeat("A", 64)+"\n"))
+
+	require.ErrorIs(t, ValidateResponseBodySHA256("   "), ErrInvalidBodySHA256)
+	require.ErrorIs(t, ValidateResponseBodySHA256("abc"), ErrInvalidBodySHA256)
+	require.ErrorIs(t, ValidateResponseBodySHA256(strings.Repeat("z", 64)), ErrInvalidBodySHA256)
+}

@@ -222,7 +222,10 @@ func (c *Config) probeCurve(ctx context.Context, curve tls.CurveID) bool {
 
 	serverAddr := net.JoinHostPort(c.TLSEndpointHost, c.TLSEndpointPort)
 
-	conn, err := dialTLS(ctx, serverAddr, tlsConfig)
+	probeCtx, cancel := context.WithTimeout(ctx, TLSTimeout)
+	defer cancel()
+
+	conn, err := dialTLS(probeCtx, serverAddr, tlsConfig)
 	if err != nil {
 		return false
 	}

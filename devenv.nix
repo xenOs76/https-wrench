@@ -436,7 +436,7 @@ in
               - /robots.txt
       - name: BodySHA256Mismatch
         transportOverrideUrl: https://localhost:9443
-        responseBodySHA256: 0000000000000000000000000000000000000000000000000000000000000000
+        responseBodySHA256: "0000000000000000000000000000000000000000000000000000000000000000"
         insecure: true
         hosts:
           - name: localhost

@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -277,6 +278,42 @@ func (r *RequestsMetaConfig) Execute(ctx context.Context) (*Result, map[string][
 	return r.ExecuteWithWriter(ctx, io.Discard)
 }
 
+const sha256HexLength = 64
+
+// ValidateResponseBodySHA256 checks that a configured responseBodySHA256 value is a 64-character hex string.
+// An empty string means no digest expectation is configured; whitespace-only or malformed values fail validation.
+func ValidateResponseBodySHA256(digest string) error {
+	if digest == "" {
+		return nil
+	}
+
+	trimmed := strings.TrimSpace(digest)
+	if len(trimmed) != sha256HexLength {
+		return fmt.Errorf("%w (%q)", ErrInvalidBodySHA256, digest)
+	}
+
+	if _, err := hex.DecodeString(trimmed); err != nil {
+		return fmt.Errorf("%w (%q): %w", ErrInvalidBodySHA256, digest, err)
+	}
+
+	return nil
+}
+
+// ValidateRequestConfigs validates request-level invariants across all configured requests.
+func ValidateRequestConfigs(requests []RequestConfig) error {
+	if err := validateUniqueRequestNames(requests); err != nil {
+		return err
+	}
+
+	for _, reqCfg := range requests {
+		if err := ValidateResponseBodySHA256(reqCfg.ResponseBodySHA256); err != nil {
+			return fmt.Errorf("request %q: %w", reqCfg.Name, err)
+		}
+	}
+
+	return nil
+}
+
 // validateUniqueRequestNames ensures that no two configured requests share the same name.
 func validateUniqueRequestNames(requests []RequestConfig) error {
 	seenNames := make(map[string]struct{}, len(requests))
@@ -434,7 +471,7 @@ func (r *RequestsMetaConfig) ExecuteWithWriter(ctx context.Context, w io.Writer)
 		w = io.Discard
 	}
 
-	if err := validateUniqueRequestNames(r.Requests); err != nil {
+	if err := ValidateRequestConfigs(r.Requests); err != nil {
 		return nil, nil, err
 	}
 

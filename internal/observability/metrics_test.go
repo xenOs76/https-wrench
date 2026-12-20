@@ -489,3 +489,91 @@ func TestMetrics_RecordRun_BodySHA256(t *testing.T) {
 		})
 	}
 }
+
+func TestRecordBodySHA256Match_ClearsStaleSeriesWhenUnconfigured(t *testing.T) {
+	t.Parallel()
+
+	m := NewMetrics(MetricsFilterConfig{})
+	matched := true
+	digest := "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+
+	resWithDigest := &requests.Result{
+		Requests: []requests.RequestResult{
+			{
+				Name: "sha-probe",
+				Responses: []requests.ResponseResult{
+					{
+						URL:               "https://example.com/file.bin",
+						StatusCode:        200,
+						BodySHA256:        digest,
+						BodySHA256Matched: &matched,
+					},
+				},
+			},
+		},
+	}
+	mapWithDigest := map[string][]requests.ResponseData{
+		"sha-probe": {{Request: requests.RequestConfig{ResponseBodySHA256: digest}}},
+	}
+
+	m.RecordRun(resWithDigest, mapWithDigest, 10*time.Millisecond)
+	mfs, err := m.Registry().Gather()
+	require.NoError(t, err)
+	require.NotNil(t, findMetricFamily(mfs, "https_wrench_body_sha256_match"))
+
+	resWithoutDigest := &requests.Result{
+		Requests: []requests.RequestResult{
+			{
+				Name: "sha-probe",
+				Responses: []requests.ResponseResult{
+					{
+						URL:        "https://example.com/file.bin",
+						StatusCode: 200,
+					},
+				},
+			},
+		},
+	}
+	mapWithoutDigest := map[string][]requests.ResponseData{
+		"sha-probe": {{Request: requests.RequestConfig{}}},
+	}
+
+	m.RecordRun(resWithoutDigest, mapWithoutDigest, 10*time.Millisecond)
+	mfs, err = m.Registry().Gather()
+	require.NoError(t, err)
+	assert.Nil(t, findMetricFamily(mfs, "https_wrench_body_sha256_match"))
+}
+
+func TestRecordSingleCertificate_ReplacesSupersededCertInfo(t *testing.T) {
+	t.Parallel()
+
+	m := NewMetrics(MetricsFilterConfig{})
+
+	m.recordSingleCertificate("tls-probe", "example.com", certinfo.CertInfo{
+		Index:              0,
+		DaysUntilExpiry:    30,
+		PublicKeyAlgorithm: "RSA",
+		SignatureAlgorithm: "SHA256-RSA",
+	})
+	m.recordSingleCertificate("tls-probe", "example.com", certinfo.CertInfo{
+		Index:              0,
+		DaysUntilExpiry:    30,
+		PublicKeyAlgorithm: "ML-DSA-65",
+		SignatureAlgorithm: "ML-DSA-65",
+	})
+
+	mfs, err := m.Registry().Gather()
+	require.NoError(t, err)
+
+	certInfoMF := findMetricFamily(mfs, "https_wrench_ssl_cert_info")
+	require.NotNil(t, certInfoMF)
+	require.Len(t, certInfoMF.Metric, 1)
+
+	labels := make(map[string]string)
+	for _, lp := range certInfoMF.Metric[0].Label {
+		labels[lp.GetName()] = lp.GetValue()
+	}
+
+	assert.Equal(t, "ML-DSA-65", labels["public_key_algorithm"])
+	assert.Equal(t, "ML-DSA-65", labels["signature_algorithm"])
+}
