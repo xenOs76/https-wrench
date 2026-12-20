@@ -133,7 +133,6 @@ dockers_v2:
 docker_signs:
   - id: cosign
     cmd: cosign
-    artifacts: ""
     args:
       - "sign"
       - "--yes"
