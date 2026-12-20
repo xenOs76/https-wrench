@@ -208,7 +208,7 @@ var probedCurveSpecs = []curveProbeSpec{
 }
 
 // probeCurve tests whether the TLS endpoint negotiates a specific key-exchange curve or PQ KEM.
-func (c *Config) probeCurve(ctx context.Context, curve tls.CurveID) bool {
+func (c *Config) probeCurve(ctx context.Context, curve tls.CurveID) (bool, error) {
 	tlsConfig := &tls.Config{
 		CurvePreferences:   []tls.CurveID{curve},
 		InsecureSkipVerify: true,
@@ -227,13 +227,17 @@ func (c *Config) probeCurve(ctx context.Context, curve tls.CurveID) bool {
 
 	conn, err := dialTLS(probeCtx, serverAddr, tlsConfig)
 	if err != nil {
-		return false
+		if probeCtx.Err() != nil {
+			return false, probeCtx.Err()
+		}
+
+		return false, nil
 	}
 
 	negotiated := conn.ConnectionState().CurveID
 	_ = conn.Close()
 
-	return negotiated == curve
+	return negotiated == curve, nil
 }
 
 // probeCurvesConcurrently probes all configured PQ and classical key exchanges in parallel.
@@ -245,8 +249,18 @@ func (c *Config) probeCurvesConcurrently(ctx context.Context) []ProbedCurve {
 	for i, spec := range probedCurveSpecs {
 		wg.Go(func() {
 			supported := false
+
+			var probeErr error
+
 			if ctx.Err() == nil {
-				supported = c.probeCurve(ctx, spec.id)
+				supported, probeErr = c.probeCurve(ctx, spec.id)
+			} else {
+				probeErr = ctx.Err()
+			}
+
+			var errMsg string
+			if probeErr != nil {
+				errMsg = probeErr.Error()
 			}
 
 			results[i] = ProbedCurve{
@@ -254,6 +268,7 @@ func (c *Config) probeCurvesConcurrently(ctx context.Context) []ProbedCurve {
 				Name:        spec.id.String(),
 				PostQuantum: spec.postQuantum,
 				Supported:   supported,
+				Error:       errMsg,
 			}
 		})
 	}

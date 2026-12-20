@@ -86,7 +86,7 @@
         },
         "responseBodySHA256": {
           "type": "string",
-          "pattern": "^[a-fA-F0-9]{64}$",
+          "pattern": "^(|\\s*[a-fA-F0-9]{64}\\s*)$",
           "description": "Expected hex-encoded SHA-256 digest of the raw response body bytes (binary-safe)."
         },
         "responseHeaderMatchRegexp": {

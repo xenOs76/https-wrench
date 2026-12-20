@@ -251,6 +251,7 @@ type ProbedCurve struct {
 	Name        string `json:"name"`
 	PostQuantum bool   `json:"postQuantum"`
 	Supported   bool   `json:"supported"`
+	Error       string `json:"error,omitempty"`
 }
 
 // SetTLSInfoRequested sets whether to probe and print remote TLS protocol/cipher information.

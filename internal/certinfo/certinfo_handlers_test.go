@@ -725,3 +725,53 @@ func assertProbedCurvesResult(t *testing.T, cc *Config, wantSupported map[tls.Cu
 		require.Contains(t, buf.String(), want)
 	}
 }
+
+func TestProbeCurve_TimeoutReportedAsError(t *testing.T) {
+	t.Parallel()
+
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = ln.Close() })
+
+	go func() {
+		for {
+			conn, acceptErr := ln.Accept()
+			if acceptErr != nil {
+				return
+			}
+			// Hold connection open without completing TLS handshake to trigger deadline.
+			defer func(c net.Conn) { _ = c.Close() }(conn)
+		}
+	}()
+
+	cc, err := New()
+	require.NoError(t, err)
+	cc.SetTLSInsecure(true).SetTLSInfoRequested(true)
+
+	host, port, err := net.SplitHostPort(ln.Addr().String())
+	require.NoError(t, err)
+
+	cc.TLSEndpoint = ln.Addr().String()
+	cc.TLSEndpointHost = host
+	cc.TLSEndpointPort = port
+
+	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+	defer cancel()
+
+	supported, probeErr := cc.probeCurve(ctx, tls.X25519)
+	require.False(t, supported)
+	require.ErrorIs(t, probeErr, context.DeadlineExceeded)
+
+	cc.ProbedProtocols = map[string]bool{}
+	cc.ProbedCurves = cc.probeCurvesConcurrently(ctx)
+	require.Len(t, cc.ProbedCurves, len(probedCurveSpecs))
+
+	for _, pc := range cc.ProbedCurves {
+		require.False(t, pc.Supported)
+		require.NotEmpty(t, pc.Error)
+	}
+
+	var buf bytes.Buffer
+	require.NoError(t, cc.PrintDataWithOptions(&buf, view.Options{Plain: true}))
+	require.Contains(t, buf.String(), "Indeterminate")
+}

@@ -424,7 +424,9 @@ func keyExchangeSection(info *TLSInfoSection) view.Node {
 		}
 
 		statusStr, statusTone := "No", view.ToneBoolFalse
-		if pc.Supported {
+		if pc.Error != "" {
+			statusStr, statusTone = "Indeterminate", view.ToneWarn
+		} else if pc.Supported {
 			statusStr, statusTone = "Yes", view.ToneBoolTrue
 		}
 

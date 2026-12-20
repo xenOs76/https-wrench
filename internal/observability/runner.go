@@ -150,6 +150,18 @@ func (r *Runner) Reload() error {
 		return errors.New("observability: no reload function configured")
 	}
 
+	var (
+		preHash   [32]byte
+		preHashOK bool
+	)
+
+	if r.configPath != "" {
+		if content, err := os.ReadFile(r.configPath); err == nil {
+			preHash = sha256.Sum256(content)
+			preHashOK = true
+		}
+	}
+
 	newCfg, newReqMeta, err := r.reloadFn()
 	if err != nil {
 		r.Logger().Error("configuration reload failed", "error", err)
@@ -161,10 +173,8 @@ func (r *Runner) Reload() error {
 		return err
 	}
 
-	if r.configPath != "" {
-		if content, err := os.ReadFile(r.configPath); err == nil {
-			r.lastConfigHash = sha256.Sum256(content)
-		}
+	if preHashOK {
+		r.lastConfigHash = preHash
 	}
 
 	r.Logger().Info("configuration reloaded successfully")
