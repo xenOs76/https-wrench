@@ -278,20 +278,22 @@ func (c *Config) validateModes() error {
 
 // reservedCollectorLabels defines Prometheus metric label names that cannot be overridden by custom labels.
 var reservedCollectorLabels = map[string]struct{}{
-	"body_match":        {},
-	"chain_index":       {},
-	"cipher_suite":      {},
-	"exporter":          {},
-	"host":              {},
-	"key_exchange":      {},
-	"method":            {},
-	"regexp":            {},
-	"request_name":      {},
-	"result":            {},
-	"status_code":       {},
-	"tls_version":       {},
-	"transport_address": {},
-	"uri":               {},
+	"body_match":           {},
+	"chain_index":          {},
+	"cipher_suite":         {},
+	"exporter":             {},
+	"host":                 {},
+	"key_exchange":         {},
+	"method":               {},
+	"public_key_algorithm": {},
+	"regexp":               {},
+	"request_name":         {},
+	"result":               {},
+	"signature_algorithm":  {},
+	"status_code":          {},
+	"tls_version":          {},
+	"transport_address":    {},
+	"uri":                  {},
 }
 
 // validateCustomLabels ensures configured custom labels do not conflict with reserved collector labels.
