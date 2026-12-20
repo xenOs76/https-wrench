@@ -84,6 +84,11 @@
           "type": "string",
           "description": "Regular expression that causes the probe to fail if it matches the response body."
         },
+        "responseBodySHA256": {
+          "type": "string",
+          "pattern": "^(|\\s*[a-fA-F0-9]{64}\\s*)$",
+          "description": "Expected hex-encoded SHA-256 digest of the raw response body bytes (binary-safe)."
+        },
         "responseHeaderMatchRegexp": {
           "type": "object",
           "description": "Map of response header names to regular expressions that must match.",

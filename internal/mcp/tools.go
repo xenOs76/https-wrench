@@ -198,6 +198,10 @@ func validateRequestConfig(index int, req requests.RequestConfig) []string {
 		errs = append(errs, prefix+": enableProxyProtocolV2 requires transportOverrideUrl")
 	}
 
+	if err := requests.ValidateResponseBodySHA256(req.ResponseBodySHA256); err != nil {
+		errs = append(errs, prefix+": "+err.Error())
+	}
+
 	for hi, host := range req.Hosts {
 		errs = append(errs, validateRequestHost(prefix, hi, host)...)
 	}

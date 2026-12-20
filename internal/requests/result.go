@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
+	"strings"
 
 	"github.com/xenos76/https-wrench/internal/certinfo"
 )
@@ -46,6 +47,8 @@ type ResponseResult struct {
 	ContentType              string              `json:"contentType,omitempty"`
 	BodyRegexpMatched        *bool               `json:"bodyRegexpMatched,omitempty"`
 	BodyFailRegexpMatched    *bool               `json:"bodyFailRegexpMatched,omitempty"`
+	BodySHA256               string              `json:"bodySha256,omitempty"`
+	BodySHA256Matched        *bool               `json:"bodySha256Matched,omitempty"`
 	HeaderMatchRegexpMatched *bool               `json:"headerMatchRegexpMatched,omitempty"`
 	HeaderFailRegexpMatched  *bool               `json:"headerFailRegexpMatched,omitempty"`
 	ValidStatusCodes         []int               `json:"validStatusCodes,omitempty"`
@@ -115,6 +118,12 @@ func populateValidationResults(respRes *ResponseResult, rd ResponseData) {
 	if rd.Request.ResponseBodyFailRegexp != "" {
 		matched := rd.ResponseBodyFailRegexpMatched
 		respRes.BodyFailRegexpMatched = &matched
+	}
+
+	if strings.TrimSpace(rd.Request.ResponseBodySHA256) != "" {
+		matched := rd.ResponseBodySHA256Matched
+		respRes.BodySHA256 = rd.ResponseBodySHA256
+		respRes.BodySHA256Matched = &matched
 	}
 
 	if len(rd.Request.ResponseHeaderMatchRegexp) > 0 {

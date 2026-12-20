@@ -2,6 +2,54 @@
 
 # https-wrench - changelog
 
+## 0.18.0 (2026-12-19)
+
+### Feat
+
+    Requests: add binary-safe `responseBodySHA256` configuration to verify exact SHA-256 digests over raw response body bytes, exposing `bodySha256` / `bodySha256Matched` in JSON results and `BodySHA256Match` in terminal view output.
+
+    Observability: add `https_wrench_body_sha256_match` gauge and fail `https_wrench_probe_success` when `responseBodySHA256` mismatches.
+
+    Schema: add `responseBodySHA256` validation (`^[a-fA-F0-9]{64}$`) to `https-wrench.schema.json`, `internal/mcp/assets/schema.json`, and embedded sample configs.
+
+    Certinfo: probe post-quantum (`X25519MLKEM768`, `SecP256r1MLKEM768`, `SecP384r1MLKEM1024`, `MLKEM1024`) and classical TLS key exchanges concurrently in `--tls-info`, exposing `probedCurves` in JSON results and a `Key Exchange Scan` table in terminal output.
+
+    Observability: add `https_wrench_ssl_cert_info` gauge exposing certificate `public_key_algorithm` and `signature_algorithm` labels per chain index.
+
+    Certinfo: support `*ecdh.PrivateKey` (`X25519` / NIST curves) in `privateKeyInfo` and remove the unused duplicate `style.PrintKeyInfoStyle`.
+
+### Fix
+
+    TLS: remove hardcoded `defaultCurvePreferences` in `certinfo`, `requests`, and `tlstest` so `tls.Config.CurvePreferences` stays `nil` by default, letting Go's stdlib manage hybrid PQ key exchanges and respecting `GODEBUG=tlsmlkem=0` / `tlssecpmlkem=0`.
+
+    Certinfo: surface an actionable RFC 9881 seed-only conversion hint (`openssl pkey -provparam ml-dsa.output_formats=seed-only`) when encrypted PKCS#8 decryption or unencrypted ML-DSA PKCS#8 parsing fails, preserving the hint across `errdisp.FormatCause` via `PrivateKeyParseError`.
+
+### Dependencies
+
+    update `golang.org/x/net` to v0.65.0 (resolving CVE-2026-97044 and CVE-2026-97047), `golang.org/x/crypto` to v0.62.0 (resolving GO-2026-5932), and transitive `golang.org/x/{sync,sys,term,text}` packages.
+
+### CI
+
+    switch Go toolchain in `codeChecks.yml` and `release.yml` to Go 1.27.5, add `devenv_tests` pre-release checks, and add Linux (`amd64`/`arm64`) + macOS (`arm64`) package/archive smoke tests.
+
+### Tests
+
+    Observability & Requests: add unit tests for binary SHA-256 verification and an end-to-end `/metrics` scrape test (`TestRunner_BodySHA256_MetricsScrapeEndToEnd`).
+
+    Devenv: add `test-requests-body-sha256-metrics` integration test to `run-requests-tests`.
+
+    Certinfo & Devenv: add `TestCertinfo_ParsePrivateKey_encryptedMLDSA` unit tests, generate `encrypted.mldsa.key` in RFC 9881 seed-only format, and add `test-certinfo-encrypted-mldsa-key` / `test-certinfo-encrypted-mldsa-key-expect` to `run-certinfo-priv-key-tests`.
+
+    Certinfo, Errdisp & Observability: add `TestCertinfo_ProbeTLSInfo_probedCurves`, `PrivateKeyParseError` formatting tests in `errdisp`, and `https_wrench_ssl_cert_info` ML-DSA label assertions.
+
+    Certinfo: add `TestPrivateKeyInfo_ECDH` covering X25519 PKCS#8 round-trip parsing.
+
+    Devenv: issue `mldsa-vhost.crt` (ML-DSA-65 leaf signed by ECDSA CA) for the nginx `:9447` vhost to satisfy Go 1.27.5 `signature_algorithms_cert` (`go.dev/issue/82536`) with OpenSSL 3.6+.
+
+### Docs
+
+    README: wrap observability features and exported metrics in a `<details>` block and update APT, YUM/DNF, and APK installation instructions to match signed repositories on `repo.os76.xyz`.
+
 ## 0.17.2 (2026-11-23)
 
 ### CI

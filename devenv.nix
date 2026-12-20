@@ -160,7 +160,7 @@ in
         server {
             server_name  _;
             root ${config.env.DEVENV_ROOT};
-            ssl_certificate ${config.env.DEVENV_ROOT}/${config.env.MLDSA_DIR}/mldsa.crt;
+            ssl_certificate ${config.env.DEVENV_ROOT}/${config.env.MLDSA_DIR}/mldsa-vhost.crt;
             ssl_certificate_key ${config.env.DEVENV_ROOT}/${config.env.MLDSA_DIR}/mldsa.key;
             listen 9447 ssl;
             listen [::]:9447 ssl;
@@ -275,12 +275,20 @@ in
       -provparam ml-dsa.output_formats=seed-only \
       -out $MLDSA_DIR/mldsa-seed.key
 
-    test -f $MLDSA_DIR/encrypted.mldsa.key || openssl pkey -in $MLDSA_DIR/mldsa.key -out $MLDSA_DIR/encrypted.mldsa.key -aes256 -passout pass:$KEY_TEST_PW
+    test -f $MLDSA_DIR/encrypted.mldsa.key || openssl pkey -in $MLDSA_DIR/mldsa-seed.key -provparam ml-dsa.output_formats=seed-only -out $MLDSA_DIR/encrypted.mldsa.key -aes256 -passout pass:$KEY_TEST_PW
     test -f $MLDSA_DIR/encrypted.mldsa.pub || openssl pkey -passin pass:$KEY_TEST_PW -in $MLDSA_DIR/encrypted.mldsa.key -pubout -out $MLDSA_DIR/encrypted.mldsa.pub
 
     test -f $MLDSA_DIR/mldsa.crt || openssl req -new -x509 -key $MLDSA_DIR/mldsa.key -days 365 -out $MLDSA_DIR/mldsa.crt \
         -subj "/CN=example.com/O=Example Org" \
         -addext "subjectAltName=DNS:example.com,DNS:localhost,IP:127.0.0.1"
+
+    # Leaf ML-DSA-65 cert signed by ECDSA CA so Go 1.27.5 clients (which omit ML-DSA from
+    # signature_algorithms_cert per go.dev/issue/82536) can complete TLS 1.3 handshakes with OpenSSL 3.6+.
+    test -f $MLDSA_DIR/mldsa-vhost.crt || openssl req -new -key $MLDSA_DIR/mldsa.key \
+        -subj "/CN=example.com/O=Example Org" \
+        -addext "subjectAltName=DNS:example.com,DNS:localhost,IP:127.0.0.1" \
+      | openssl x509 -req -CA $ECDSA_DIR/ecdsa.crt -CAkey $ECDSA_DIR/ecdsa.key -CAcreateserial \
+        -days 365 -copy_extensions copy -out $MLDSA_DIR/mldsa-vhost.crt
   '';
 
   scripts.test-curl.exec = ''
@@ -294,7 +302,7 @@ in
       ./dist/https-wrench certinfo \
         --tls-endpoint localhost:9447 \
         --tls-servername example.com \
-        --ca-bundle "$MLDSA_DIR/mldsa.crt" \
+        --ca-bundle "$ECDSA_DIR/ecdsa.crt" \
         --tls-info
     '';
   };
@@ -387,6 +395,75 @@ in
     gum format "## test request body regexp match"
     set -o pipefail
     ./dist/https-wrench requests --config  ./${config.env.EXAMPLES}/tests-configs/body-regexp-match.yaml  --ca-bundle $CAROOT/rootCA.pem | grep 'BodyRegexpMatch: true'
+  '';
+
+  scripts.test-requests-body-sha256-metrics.exec = ''
+    gum format "## test request body SHA-256 and /metrics scrape"
+    set -euo pipefail
+
+    EXPECTED_SHA=$(curl -sk https://localhost:9443/robots.txt | sha256sum | awk '{print $1}')
+    TMP_CFG=$(mktemp /tmp/https-wrench-sha256-XXXXXX.yaml)
+    WRENCH_PID=""
+
+    cleanup() {
+      if [ -n "$WRENCH_PID" ] && kill -0 "$WRENCH_PID" 2>/dev/null; then
+        kill "$WRENCH_PID" 2>/dev/null || true
+        wait "$WRENCH_PID" 2>/dev/null || true
+      fi
+      rm -f "$TMP_CFG"
+    }
+    trap cleanup EXIT
+
+    cat > "$TMP_CFG" <<EOF
+    debug: false
+    verbose: true
+    observability:
+      enabled: false
+      interval: 1s
+      timeout: 5s
+      pull:
+        enabled: true
+        address: 127.0.0.1:19091
+        path: /metrics
+    requests:
+      - name: BodySHA256Match
+        transportOverrideUrl: https://localhost:9443
+        responseBodySHA256: $EXPECTED_SHA
+        insecure: true
+        hosts:
+          - name: localhost
+            uriList:
+              - /robots.txt
+      - name: BodySHA256Mismatch
+        transportOverrideUrl: https://localhost:9443
+        responseBodySHA256: "0000000000000000000000000000000000000000000000000000000000000000"
+        insecure: true
+        hosts:
+          - name: localhost
+            uriList:
+              - /robots.txt
+    EOF
+
+    OUT=$(./dist/https-wrench requests --config "$TMP_CFG")
+    echo "$OUT" | grep -q 'BodySHA256Match: true'
+    echo "$OUT" | grep -q 'BodySHA256Match: false'
+
+    ./dist/https-wrench requests --config "$TMP_CFG" --observe --interval 1s &
+    WRENCH_PID=$!
+
+    METRICS=""
+    for i in $(seq 1 30); do
+      METRICS=$(curl -sf http://127.0.0.1:19091/metrics 2>/dev/null || true)
+      if echo "$METRICS" | grep -q 'https_wrench_body_sha256_match{.*request_name="BodySHA256Match"'; then
+        break
+      fi
+      sleep 0.25
+    done
+
+    echo "$METRICS" | grep -qE 'https_wrench_body_sha256_match\{[^}]*request_name="BodySHA256Match"[^}]*\} 1$'
+    echo "$METRICS" | grep -qE 'https_wrench_body_sha256_match\{[^}]*request_name="BodySHA256Mismatch"[^}]*\} 0$'
+    echo "$METRICS" | grep -qE 'https_wrench_probe_success\{[^}]*request_name="BodySHA256Match"[^}]*\} 1$'
+    echo "$METRICS" | grep -qE 'https_wrench_probe_success\{[^}]*request_name="BodySHA256Mismatch"[^}]*\} 0$'
   '';
 
   scripts.test-requests-ca-bundle-file-success.exec = ''
@@ -518,7 +595,6 @@ in
     ! printf '%s\n' "$out" | grep -q $'\x1b'
   '';
 
-
   scripts.test-requests-quiet.exec = ''
     gum format "## test request quiet mode (verbose: false)"
     set -eo pipefail
@@ -580,6 +656,13 @@ in
     ./dist/https-wrench certinfo --key-file $ED25519_DIR/encrypted.ed25519.key | grep 'Ed25519'
   '';
 
+  scripts.test-certinfo-encrypted-mldsa-key.exec = ''
+    gum format "## test certinfo load encrypted ML-DSA key using env var"
+    export CERTINFO_PKEY_PW=$KEY_TEST_PW
+    set +o pipefail
+    ./dist/https-wrench certinfo --key-file $MLDSA_DIR/encrypted.mldsa.key | grep -E 'Type\s+ML-DSA'
+  '';
+
   scripts.test-certinfo-encrypted-key-cleanup-env.exec = ''
     unset CERTINFO_PKEY_PW
   '';
@@ -617,6 +700,19 @@ in
       expect "Private key is encrypted, please enter passphrase:"
       send -- "${config.env.KEY_TEST_PW}\r"
       expect "Ed25519"
+      send -- "Key decrypted successfully\r"
+      expect eof
+    '';
+    package = pkgs.expect;
+  };
+
+  scripts.test-certinfo-encrypted-mldsa-key-expect = {
+    exec = ''
+      send -- "test certinfo load encrypted ML-DSA key\n"
+      spawn ./dist/https-wrench certinfo --key-file ${config.env.MLDSA_DIR}/encrypted.mldsa.key
+      expect "Private key is encrypted, please enter passphrase:"
+      send -- "${config.env.KEY_TEST_PW}\r"
+      expect "ML-DSA"
       send -- "Key decrypted successfully\r"
       expect eof
     '';
@@ -760,7 +856,6 @@ in
   scripts.test-certinfo-tlsendpoint-mldsa.exec = ''
     gum format "## test certinfo tlsEndpoint: ML-DSA-65 cert"
     ./dist/https-wrench certinfo --tls-endpoint localhost:9447 --tls-insecure --tls-servername example.com | grep -E 'PublicKeyAlgorithm\s+ML-DSA'
-    ./dist/https-wrench certinfo --tls-endpoint localhost:9447 --tls-insecure --tls-servername example.com | grep -E 'SignatureAlgorithm\s+ML-DSA-65'
   '';
 
   scripts.test-certinfo-tlsendpoint-mldsa-key-cert.exec = ''
@@ -793,6 +888,7 @@ in
     test-requests-ca-bundle-yaml
     test-requests-body-regexp-match
     test-requests-body-regexp-no-print
+    test-requests-body-sha256-metrics
     test-requests-response-headers-filter
     test-requests-response-certificates-filter
     test-requests-debug-dumps
@@ -830,10 +926,12 @@ in
     test-certinfo-encrypted-rsa-key
     test-certinfo-encrypted-ecdsa-key
     test-certinfo-encrypted-ed25519-key
+    test-certinfo-encrypted-mldsa-key
     test-certinfo-encrypted-key-cleanup-env
     test-certinfo-encrypted-rsa-key-expect
     test-certinfo-encrypted-ecdsa-key-expect
     test-certinfo-encrypted-ed25519-key-expect
+    test-certinfo-encrypted-mldsa-key-expect
     test-certinfo-pkcs1-ec-key
     test-certinfo-pkcs1-rsa-key
     test-certinfo-pkcs8-rsa-key

@@ -1,109 +1,10 @@
 package style
 
 import (
-	"bytes"
-	"crypto"
-	"crypto/ecdsa"
-	"crypto/ed25519"
-	"crypto/elliptic"
-	"crypto/mldsa"
-	"crypto/rand"
-	"crypto/rsa"
-	"fmt"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 )
-
-func RSAGenerateKey(bits int) (*rsa.PrivateKey, error) {
-	priv, err := rsa.GenerateKey(rand.Reader, bits)
-	if err != nil {
-		return nil, fmt.Errorf("failed to generate RSA private key: %w", err)
-	}
-
-	return priv, nil
-}
-
-func ECDSAGenerateKey(curve elliptic.Curve) (*ecdsa.PrivateKey, error) {
-	priv, err := ecdsa.GenerateKey(curve, rand.Reader)
-	if err != nil {
-		return nil, fmt.Errorf("failed to generate ECDSA private key: %w", err)
-	}
-
-	return priv, nil
-}
-
-func ED25519GenerateKey() (ed25519.PrivateKey, error) {
-	_, priv, err := ed25519.GenerateKey(rand.Reader)
-	if err != nil {
-		return nil, fmt.Errorf("failed to generate ED25519 private key: %w", err)
-	}
-
-	return priv, nil
-}
-
-func TestPrintKeyInfoStyle(t *testing.T) {
-	rsaKey, rsaErr := RSAGenerateKey(2048)
-	require.NoError(t, rsaErr)
-
-	ecdsaKey, ecdsaErr := ECDSAGenerateKey(elliptic.P256())
-	require.NoError(t, ecdsaErr)
-
-	ed25519Key, edErr := ED25519GenerateKey()
-	require.NoError(t, edErr)
-
-	mldsaKey, mldsaErr := mldsa.GenerateKey(mldsa.MLDSA65())
-	require.NoError(t, mldsaErr)
-
-	var fakeKey crypto.PrivateKey
-
-	tests := []struct {
-		name         string
-		key          crypto.PrivateKey
-		expectedType string
-	}{
-		{
-			name:         "rsa private key",
-			key:          rsaKey,
-			expectedType: "RSA",
-		},
-		{
-			name:         "ecdsa private key",
-			key:          ecdsaKey,
-			expectedType: "ECDSA",
-		},
-
-		{
-			name:         "ed25519 private key",
-			key:          ed25519Key,
-			expectedType: "ED25519",
-		},
-		{
-			name:         "mldsa private key",
-			key:          mldsaKey,
-			expectedType: "ML-DSA-65",
-		},
-		{
-			name:         "fake private key",
-			key:          fakeKey,
-			expectedType: "Unknown",
-		},
-	}
-	for _, tc := range tests {
-		tt := tc
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-
-			var buffer bytes.Buffer
-
-			PrintKeyInfoStyle(&buffer, tt.key)
-
-			got := buffer.String()
-
-			require.Contains(t, got, tt.expectedType)
-		})
-	}
-}
 
 func TestLgSprintf(t *testing.T) {
 	tests := []string{

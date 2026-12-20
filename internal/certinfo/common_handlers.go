@@ -204,6 +204,8 @@ func getPassphraseIfNeeded(isEncrypted bool, pwEnvKey string, pwReader Reader) (
 	return pw, nil
 }
 
+const mldsaSeedOnlyHint = "openssl pkey -provparam ml-dsa.output_formats=seed-only"
+
 // ParsePrivateKey parses a PEM-encoded private key and returns it as a crypto.PrivateKey.
 //
 // Supported formats:
@@ -232,36 +234,64 @@ func ParsePrivateKey(keyPEM []byte, pwEnvKey string, pwReader Reader) (crypto.Pr
 		return nil, err
 	}
 
-	switch keyBlock.Type {
-	case "ENCRYPTED PRIVATE KEY": // RSA PKCS8, ED25519
-		priv, err := pkcs8.ParsePKCS8PrivateKey(keyBlock.Bytes, pass)
-		if err != nil {
-			return nil, fmt.Errorf("PKCS8 decryption failed: %w", err)
-		}
-
-		return priv, nil
-	default: // RSA PKCS1, EC
-		if isEncrypted {
-			decryptedDERBytes, err := x509.DecryptPEMBlock(keyBlock, pass)
-			if err != nil {
-				return nil, fmt.Errorf("PEM block decryption failed: %w", err)
-			}
-
-			keyBlock.Bytes = decryptedDERBytes
-		}
+	if keyBlock.Type == "ENCRYPTED PRIVATE KEY" {
+		return parseEncryptedPKCS8PrivateKey(keyBlock.Bytes, pass)
 	}
 
-	// Try PKCS8
-	if pkcs8Key, err := x509.ParsePKCS8PrivateKey(keyBlock.Bytes); err == nil { // NO errors, returning the key
+	if isEncrypted {
+		decryptedDERBytes, err := x509.DecryptPEMBlock(keyBlock, pass)
+		if err != nil {
+			return nil, fmt.Errorf("PEM block decryption failed: %w", err)
+		}
+
+		keyBlock.Bytes = decryptedDERBytes
+	}
+
+	return parseUnencryptedPrivateKey(keyBlock)
+}
+
+// parseEncryptedPKCS8PrivateKey decrypts and parses an encrypted PKCS#8 private key.
+func parseEncryptedPKCS8PrivateKey(der, pass []byte) (crypto.PrivateKey, error) {
+	priv, err := pkcs8.ParsePKCS8PrivateKey(der, pass)
+	if err != nil {
+		if strings.Contains(err.Error(), "incorrect password") {
+			return nil, &PrivateKeyParseError{
+				Msg: fmt.Sprintf(
+					"PKCS8 decryption failed: %s (for ML-DSA keys, ensure RFC 9881 seed-only format: %s)",
+					err.Error(),
+					mldsaSeedOnlyHint,
+				),
+				Err: err,
+			}
+		}
+
+		return nil, fmt.Errorf("PKCS8 decryption failed: %w", err)
+	}
+
+	return priv, nil
+}
+
+// parseUnencryptedPrivateKey parses a cleartext PKCS#8, PKCS#1 RSA, or EC private key PEM block.
+func parseUnencryptedPrivateKey(keyBlock *pem.Block) (crypto.PrivateKey, error) {
+	pkcs8Key, pkcs8Err := x509.ParsePKCS8PrivateKey(keyBlock.Bytes)
+	if pkcs8Err == nil {
 		return pkcs8Key, nil
 	}
-	// Try PKCS1 RSA
-	if rsaKey, err := x509.ParsePKCS1PrivateKey(keyBlock.Bytes); err == nil { // NO errors, returning the key
+
+	if rsaKey, err := x509.ParsePKCS1PrivateKey(keyBlock.Bytes); err == nil {
 		return rsaKey, nil
 	}
-	// Try EC
-	if ecKey, err := x509.ParseECPrivateKey(keyBlock.Bytes); err == nil { // NO errors, returning the key
+
+	if ecKey, err := x509.ParseECPrivateKey(keyBlock.Bytes); err == nil {
 		return ecKey, nil
+	}
+
+	if keyBlock.Type == "PRIVATE KEY" && strings.Contains(strings.ToLower(pkcs8Err.Error()), "ml-dsa") {
+		return nil, &PrivateKeyParseError{
+			Sentinel: ErrUnsupportedKey,
+			Msg:      pkcs8Err.Error(),
+			Err:      pkcs8Err,
+		}
 	}
 
 	return nil, ErrUnsupportedKey

@@ -108,57 +108,35 @@ nfpms:
 
     release: "1"
 
-dockers:
-  - image_templates:
-      - "ghcr.io/xenos76/{{ .ProjectName }}:{{ .Tag }}-amd64"
-    use: buildx
-    skip_push: false
-    build_flag_templates:
-      - "--pull"
-      - "--platform=linux/amd64"
-      - --label=org.opencontainers.image.title={{ .ProjectName }}
-      - --label=org.opencontainers.image.description={{ .ProjectName }}
-      - --label=org.opencontainers.image.url=https://github.com/xenOs76/{{ .ProjectName }}
-      - --label=org.opencontainers.image.source=https://github.com/xenOs76/{{ .ProjectName }}
-      - --label=org.opencontainers.image.version={{ .Version }}
-      - --label=org.opencontainers.image.created={{ .Date }}
-      - --label=org.opencontainers.image.revision={{ .FullCommit }}
-      - --label=org.opencontainers.image.licenses=MIT
+dockers_v2:
+  - id: https-wrench
+    images:
+      - "ghcr.io/xenos76/{{ .ProjectName }}"
+    tags:
+      - "{{ .Tag }}"
+      - latest
+    platforms:
+      - linux/amd64
+      - linux/arm64
+    dockerfile: Dockerfile
+    sbom: true
+    labels:
+      "org.opencontainers.image.title": "{{ .ProjectName }}"
+      "org.opencontainers.image.description": "{{ .ProjectName }}"
+      "org.opencontainers.image.url": "https://github.com/xenOs76/{{ .ProjectName }}"
+      "org.opencontainers.image.source": "https://github.com/xenOs76/{{ .ProjectName }}"
+      "org.opencontainers.image.version": "{{ .Version }}"
+      "org.opencontainers.image.created": "{{ .Date }}"
+      "org.opencontainers.image.revision": "{{ .FullCommit }}"
+      "org.opencontainers.image.licenses": "MIT"
 
-    goarch: amd64
-    dockerfile: "Dockerfile"
-
-  - image_templates:
-      - "ghcr.io/xenos76/{{ .ProjectName }}:{{ .Tag }}-arm64"
-    use: buildx
-    skip_push: false
-    build_flag_templates:
-      - "--pull"
-      - "--platform=linux/arm64"
-      - --label=org.opencontainers.image.title={{ .ProjectName }}
-      - --label=org.opencontainers.image.description={{ .ProjectName }}
-      - --label=org.opencontainers.image.url=https://github.com/xenOs76/{{ .ProjectName }}
-      - --label=org.opencontainers.image.source=https://github.com/xenOs76/{{ .ProjectName }}
-      - --label=org.opencontainers.image.version={{ .Version }}
-      - --label=org.opencontainers.image.created={{ .Date }}
-      - --label=org.opencontainers.image.revision={{ .FullCommit }}
-      - --label=org.opencontainers.image.licenses=MIT
-
-    goarch: arm64
-    dockerfile: "Dockerfile"
-
-docker_manifests:
-  - name_template: "ghcr.io/xenos76/{{ .ProjectName }}:{{ .Tag }}"
-    image_templates:
-      - "ghcr.io/xenos76/{{ .ProjectName }}:{{ .Tag }}-amd64"
-      - "ghcr.io/xenos76/{{ .ProjectName }}:{{ .Tag }}-arm64"
-    skip_push: false
-
-  - name_template: "ghcr.io/xenos76/{{ .ProjectName }}:latest"
-    image_templates:
-      - "ghcr.io/xenos76/{{ .ProjectName }}:{{ .Tag }}-amd64"
-      - "ghcr.io/xenos76/{{ .ProjectName }}:{{ .Tag }}-arm64"
-    skip_push: false
+docker_signs:
+  - id: cosign
+    cmd: cosign
+    args:
+      - "sign"
+      - "--yes"
+      - "${artifact}@${digest}"
 
 homebrew_casks:
   - repository:

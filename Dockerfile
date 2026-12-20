@@ -1,5 +1,6 @@
 FROM scratch
 
-COPY https-wrench /
+ARG TARGETPLATFORM
+COPY ${TARGETPLATFORM}/https-wrench /
 
 ENTRYPOINT ["./https-wrench"]

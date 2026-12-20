@@ -136,6 +136,8 @@ func TestConfig_ValidateCustomLabels(t *testing.T) {
 		"body_match",
 		"chain_index",
 		"tls_version",
+		"public_key_algorithm",
+		"signature_algorithm",
 	}
 
 	for _, label := range conflictingLabels {

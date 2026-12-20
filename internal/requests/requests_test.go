@@ -266,10 +266,9 @@ func TestNewRequestHTTPClient(t *testing.T) {
 			transportExpectContinueTimeout,
 			transport.ExpectContinueTimeout,
 			"unexpected value for ExpectContinueTimeout")
-		assert.Equal(t,
-			defaultCurvePreferences,
+		assert.Nil(t,
 			transport.TLSClientConfig.CurvePreferences,
-			"unexpected CurvePreferences")
+			"CurvePreferences should be nil to use Go stdlib defaults")
 		assert.NotNil(t,
 			client.client.CheckRedirect,
 			"CheckRedirect should not be nil by default")

@@ -3,6 +3,8 @@ package observability
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"io"
 	"log/slog"
@@ -10,6 +12,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -419,6 +422,50 @@ func TestRunner_LoggingAndDynamicReload(t *testing.T) {
 	assert.Contains(t, textOutput, `msg="probe cycle completed"`)
 }
 
+func TestRunner_SetReloaderWithHash_RecordsLoadedHash(t *testing.T) {
+	t.Parallel()
+
+	tmpDir := t.TempDir()
+	cfgFile := filepath.Join(tmpDir, "config.yaml")
+	contentA := []byte("version: A\n")
+	contentB := []byte("version: B\n")
+
+	require.NoError(t, os.WriteFile(cfgFile, contentA, 0o600))
+
+	cfg := DefaultConfig()
+	cfg.Enabled = true
+	reqMeta, err := requests.NewRequestsMetaConfig()
+	require.NoError(t, err)
+
+	runner, err := NewRunner(cfg, reqMeta)
+	require.NoError(t, err)
+
+	// Simulate the callback loading contentB even though disk currently holds contentA.
+	runner.SetReloaderWithHash(cfgFile, func() (ReloadResult, error) {
+		newCfg := DefaultConfig()
+		newCfg.Enabled = true
+
+		newMeta, metaErr := requests.NewRequestsMetaConfig()
+		if metaErr != nil {
+			return ReloadResult{}, metaErr
+		}
+
+		return ReloadResult{
+			Config:   &newCfg,
+			ReqMeta:  newMeta,
+			FileHash: sha256.Sum256(contentB),
+		}, nil
+	})
+
+	require.NoError(t, runner.Reload())
+
+	runner.mu.RLock()
+	recorded := runner.lastConfigHash
+	runner.mu.RUnlock()
+
+	assert.Equal(t, sha256.Sum256(contentB), recorded)
+}
+
 type mockExporter struct {
 	name   string
 	err    error
@@ -535,4 +582,78 @@ func TestRunner_UpdateExporters(t *testing.T) {
 	require.True(t, oldExp.closed)
 	require.Len(t, r.exporters, 1)
 	require.Equal(t, "prometheus_remote_write", r.exporters[0].Name())
+}
+
+func TestRunner_BodySHA256_MetricsScrapeEndToEnd(t *testing.T) {
+	t.Parallel()
+
+	rawBinary := []byte{0x00, 0x99, 0x01, 0x0d, 0x04, 0xff, 0xfe, 0x80, 0xde, 0xad, 0xbe, 0xef}
+	sum := sha256.Sum256(rawBinary)
+	expectedHex := hex.EncodeToString(sum[:])
+
+	ts := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/octet-stream")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write(rawBinary)
+	}))
+	defer ts.Close()
+
+	reqMeta := &requests.RequestsMetaConfig{
+		Requests: []requests.RequestConfig{
+			{
+				Name:                 "gpg-match",
+				TransportOverrideURL: ts.URL,
+				Insecure:             true,
+				ResponseBodySHA256:   expectedHex,
+				Hosts:                []requests.Host{{Name: "127.0.0.1", URIList: []requests.URI{"/os76-repo.gpg"}}},
+			},
+			{
+				Name:                 "gpg-mismatch",
+				TransportOverrideURL: ts.URL,
+				Insecure:             true,
+				ResponseBodySHA256:   strings.Repeat("0", 64),
+				Hosts:                []requests.Host{{Name: "127.0.0.1", URIList: []requests.URI{"/os76-repo.gpg"}}},
+			},
+		},
+	}
+
+	cfg := Config{
+		Enabled:  true,
+		Interval: time.Second,
+		Timeout:  2 * time.Second,
+		Pull:     PullConfig{Enabled: true, Address: "127.0.0.1:0", Path: "/metrics"},
+	}
+
+	runner, err := NewRunner(cfg, reqMeta)
+	require.NoError(t, err)
+	require.NoError(t, runner.server.Start())
+
+	defer func() {
+		_ = runner.server.Shutdown(context.Background())
+	}()
+
+	runner.ExecuteCycle(context.Background())
+
+	client := &http.Client{Timeout: 2 * time.Second}
+	resp, err := client.Get("http://" + runner.server.Addr() + "/metrics")
+	require.NoError(t, err)
+
+	defer resp.Body.Close()
+
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+
+	body, err := io.ReadAll(resp.Body)
+	require.NoError(t, err)
+
+	metricsText := string(body)
+	addr := ts.Listener.Addr().String()
+
+	for _, want := range []string{
+		`https_wrench_body_sha256_match{host="127.0.0.1",request_name="gpg-match",uri="/os76-repo.gpg"} 1`,
+		`https_wrench_body_sha256_match{host="127.0.0.1",request_name="gpg-mismatch",uri="/os76-repo.gpg"} 0`,
+		`request_name="gpg-match",transport_address="` + addr + `",uri="/os76-repo.gpg"} 1`,
+		`request_name="gpg-mismatch",transport_address="` + addr + `",uri="/os76-repo.gpg"} 0`,
+	} {
+		assert.Contains(t, metricsText, want)
+	}
 }

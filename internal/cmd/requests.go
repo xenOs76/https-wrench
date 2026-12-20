@@ -5,6 +5,8 @@ Copyright © 2025 Zeno Belli xeno@os76.xyz
 package cmd
 
 import (
+	"bytes"
+	"crypto/sha256"
 	_ "embed"
 	"fmt"
 	"os"
@@ -145,9 +147,12 @@ Examples:
 			}
 
 			cfgFilePath := viper.ConfigFileUsed()
-			runner.SetReloader(cfgFilePath, func() (*observability.Config, *requests.RequestsMetaConfig, error) {
-				return loadAndBuildObservabilityConfigs(cfgFilePath, cmd, fileReader)
-			})
+			runner.SetReloaderWithHash(
+				cfgFilePath,
+				func() (observability.ReloadResult, error) {
+					return loadAndBuildObservabilityConfigs(cfgFilePath, cmd, fileReader)
+				},
+			)
 
 			runner.SetOutput(cmd.OutOrStdout())
 
@@ -278,26 +283,34 @@ func init() {
 
 // loadAndBuildObservabilityConfigs reads a YAML configuration file from disk and parses both the
 // observability configuration and requests metadata configuration for dynamic reload cycles.
+// It also returns the SHA-256 hash of the exact bytes parsed.
 func loadAndBuildObservabilityConfigs(
 	configFile string,
 	cmd *cobra.Command,
 	reader certinfo.Reader,
-) (*observability.Config, *requests.RequestsMetaConfig, error) {
+) (observability.ReloadResult, error) {
+	content, err := os.ReadFile(configFile)
+	if err != nil {
+		return observability.ReloadResult{}, fmt.Errorf("unable to read config file %q: %w", configFile, err)
+	}
+
+	hash := sha256.Sum256(content)
+
 	v := viper.New()
 	v.SetConfigFile(configFile)
 
-	if err := v.ReadInConfig(); err != nil {
-		return nil, nil, fmt.Errorf("unable to read config file %q: %w", configFile, err)
+	if err := v.ReadConfig(bytes.NewReader(content)); err != nil {
+		return observability.ReloadResult{}, fmt.Errorf("unable to read config file %q: %w", configFile, err)
 	}
 
 	cfg := NewHTTPSWrenchConfig()
 	if err := v.Unmarshal(cfg); err != nil {
-		return nil, nil, fmt.Errorf("unable to decode config: %w", err)
+		return observability.ReloadResult{}, fmt.Errorf("unable to decode config: %w", err)
 	}
 
 	reqsCfg, err := requests.NewRequestsMetaConfig()
 	if err != nil {
-		return nil, nil, err
+		return observability.ReloadResult{}, err
 	}
 
 	concurrency := requestsConcurrency
@@ -311,19 +324,23 @@ func loadAndBuildObservabilityConfigs(
 		SetRequests(cfg.Requests)
 
 	if err := reqsCfg.SetCaPoolFromYAML(cfg.CaBundle); err != nil {
-		return nil, nil, err
+		return observability.ReloadResult{}, err
 	}
 
 	if err := reqsCfg.SetCaPoolFromFile(caBundlePath, reader); err != nil {
-		return nil, nil, err
+		return observability.ReloadResult{}, err
 	}
 
 	obsCfg := applyObservabilityOverrides(cfg.Observability, cmd)
 	if err := obsCfg.Validate(); err != nil {
-		return nil, nil, err
+		return observability.ReloadResult{}, err
 	}
 
-	return &obsCfg, reqsCfg, nil
+	return observability.ReloadResult{
+		Config:   &obsCfg,
+		ReqMeta:  reqsCfg,
+		FileHash: hash,
+	}, nil
 }
 
 // applyObservabilityOverrides merges CLI flag overrides into the base observability configuration.

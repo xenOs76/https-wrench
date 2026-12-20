@@ -63,6 +63,8 @@ type Config struct {
 	NegotiatedCurveID string
 	// ProbedProtocols maps a TLS protocol name to whether the remote endpoint supports it.
 	ProbedProtocols map[string]bool
+	// ProbedCurves is a slice of TLS key-exchange curves/KEMs probed against the endpoint.
+	ProbedCurves []ProbedCurve
 	// ProbedCiphers is a slice of ciphers that were probed against the endpoint.
 	ProbedCiphers []ProbedCipher
 }
@@ -241,6 +243,15 @@ type ProbedCipher struct {
 	Protocol  string `json:"protocol"`
 	Insecure  bool   `json:"insecure"`
 	Supported bool   `json:"supported"`
+}
+
+// ProbedCurve holds the result of a single TLS key-exchange curve/KEM probe.
+type ProbedCurve struct {
+	ID          uint16 `json:"id"`
+	Name        string `json:"name"`
+	PostQuantum bool   `json:"postQuantum"`
+	Supported   bool   `json:"supported"`
+	Error       string `json:"error,omitempty"`
 }
 
 // SetTLSInfoRequested sets whether to probe and print remote TLS protocol/cipher information.

@@ -5,23 +5,261 @@ on:
   push:
     tags:
       - "*"
+  workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 env:
   CGO_ENABLED: 0
   DOCKER_CLI_EXPERIMENTAL: "enabled"
-  GO_VERSION: "1.27.4"
+  GO_VERSION: "1.27.5"
 
 jobs:
   code-checks:
     uses: ./.github/workflows/codeChecks.yml
 
-  goreleaser:
-    name: GoReleaser release
+  devenv_tests:
+    name: Devenv tests
     runs-on: ubuntu-latest
     needs: [code-checks]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+
+      - name: Install Nix
+        uses: cachix/install-nix-action@ab739621df7a23f52766f9ccc97f38da6b7af14f # v31.10.5
+        with:
+          github_access_token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Install devenv
+        run: nix profile install nixpkgs#devenv
+
+      - name: Build the Devenv shell and run the tests
+        run: devenv test
+        timeout-minutes: 15
+
+  go_test_coverage_check:
+    name: Go test coverage check
+    runs-on: ubuntu-latest
+    needs: [code-checks]
+    continue-on-error: true
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+
+      - name: Setup Go
+        uses: actions/setup-go@4a3601121dd01d1626a1e23e37211e3254c1c06c # v6.4.0
+        with:
+          go-version: ${{ env.GO_VERSION }}
+
+      - name: Generate test coverage
+        run: go test ./... -coverprofile=./cover.out -covermode=atomic -coverpkg=./...
+
+      - name: Check test coverage
+        continue-on-error: true
+        uses: vladopajic/go-test-coverage@8cfd056d3bc5cc2bc64a840ded0c907aaae3dc46 # v2.18.7
+        with:
+          config: ./.testcoverage.yml
+          git-token: ${{ github.ref_name == 'main' && secrets.GITHUB_TOKEN || '' }}
+          git-branch: badges
+
+  goreleaser_test:
+    name: GoReleaser test release
+    runs-on: ubuntu-latest
+    needs: [code-checks]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          fetch-depth: 0
+
+      - name: Install Syft
+        uses: anchore/sbom-action/download-syft@e22c389904149dbc22b58101806040fa8d37a610 # v0.24.0
+
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@c7c53464625b32c7a7e944ae62b3e17d2b600130 # v3.7.0
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Set up Go
+        uses: actions/setup-go@4a3601121dd01d1626a1e23e37211e3254c1c06c # v6.4.0
+        with:
+          go-version: ${{ env.GO_VERSION }}
+
+      - name: Run GoReleaser test
+        uses: goreleaser/goreleaser-action@e435ccd777264be153ace6237001ef4d979d3a7a # v6.4.0
+        with:
+          version: "~> 2"
+          args: release --snapshot --clean
+          workdir: .
+
+      - name: Upload snapshot packages
+        uses: actions/upload-artifact@v4
+        with:
+          name: dist-packages
+          path: |
+            dist/*.apk
+            dist/*.deb
+            dist/*.rpm
+            dist/*_Darwin_arm64.tar.gz
+          if-no-files-found: error
+
+  goreleaser_smoke:
+    name: Smoke-test ${{ matrix.format }} (${{ matrix.arch }})
+    runs-on: ubuntu-latest
+    needs:
+      - goreleaser_test
+    strategy:
+      fail-fast: false
+      matrix:
+        format: [apk, deb, rpm]
+        arch: [amd64, arm64]
+    steps:
+      - name: Download snapshot packages
+        uses: actions/download-artifact@v4
+        with:
+          name: dist-packages
+
+      - name: Set up QEMU
+        if: matrix.arch == 'arm64'
+        uses: docker/setup-qemu-action@c7c53464625b32c7a7e944ae62b3e17d2b600130 # v3.7.0
+
+      - name: Smoke-test ${{ matrix.format }} (${{ matrix.arch }}) package
+        run: |
+          set -euo pipefail
+          format="${{ matrix.format }}"
+          arch="${{ matrix.arch }}"
+          pkg=$(find . -type f -name "*_linux_${arch}.${format}" -print -quit)
+          if [ -z "$pkg" ]; then
+            echo "no *_linux_${arch}.${format} after artifact download" >&2
+            find . -type f -name "*.${format}" -print >&2 || true
+            exit 1
+          fi
+          name=$(basename "$pkg")
+          case "$format" in
+            apk)
+              image="alpine:3.25"
+              install="apk add --allow-untrusted -U /tmp/${name}"
+              uninstall="apk del https-wrench"
+              ;;
+            deb)
+              image="ubuntu:26.04"
+              install="rm -f /etc/dpkg/dpkg.cfg.d/excludes && DEBIAN_FRONTEND=noninteractive apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y /tmp/${name}"
+              uninstall="DEBIAN_FRONTEND=noninteractive apt-get purge -y https-wrench"
+              ;;
+            rpm)
+              image="fedora:45"
+              install="dnf install -y --nogpgcheck /tmp/${name}"
+              uninstall="dnf remove -y https-wrench"
+              ;;
+            *)
+              echo "unknown format ${format}" >&2
+              exit 1
+              ;;
+          esac
+          echo "==> smoke-test format=${format} arch=${arch} image=${image}"
+          echo "==> package ${pkg} ($(du -h "$pkg" | cut -f1))"
+          cid=""
+          cleanup() { [ -n "$cid" ] && docker rm -f "$cid" >/dev/null 2>&1 || true; }
+          trap cleanup EXIT
+          container_script=$(cat <<EOF
+          set -eu
+          ${install}
+          ver=\$(https-wrench --version 2>&1)
+          test -n "\$ver"
+          echo "==> version: \$ver"
+          https-wrench --help >/dev/null
+          https-wrench certinfo --help >/dev/null
+          https-wrench requests --help >/dev/null
+          for f in \
+            /etc/bash_completion.d/https-wrench \
+            /usr/share/fish/vendor_completions.d/https-wrench.fish \
+            /usr/share/zsh/site-functions/_https-wrench \
+            /usr/share/man/man1/https-wrench.1.gz \
+            /usr/share/man/man1/https-wrench-requests.1.gz \
+            /usr/share/man/man1/https-wrench-certinfo.1.gz \
+            /usr/share/man/man1/https-wrench-completion.1.gz \
+            /usr/share/man/man1/https-wrench-completion-bash.1.gz \
+            /usr/share/man/man1/https-wrench-completion-fish.1.gz \
+            /usr/share/man/man1/https-wrench-completion-zsh.1.gz; do
+            test -s "\$f" || { echo "missing or empty packaged file: \$f" >&2; exit 1; }
+          done
+          ${uninstall}
+          hash -r
+          if [ -e /usr/bin/https-wrench ] || command -v https-wrench >/dev/null 2>&1; then
+            echo "https-wrench still present after uninstall" >&2
+            exit 1
+          fi
+          EOF
+          )
+          echo "==> docker create --platform linux/${arch} ${image}"
+          cid=$(docker create --platform "linux/${arch}" --workdir /tmp "$image" sh -c "$container_script")
+          echo "==> docker cp ${pkg} -> ${cid}:/tmp/${name}"
+          docker cp "$pkg" "${cid}:/tmp/${name}"
+          echo "==> docker start (install, verify, uninstall)"
+          docker start -a "$cid"
+          echo "==> ok"
+
+  goreleaser_smoke_macos:
+    name: Smoke-test macOS (arm64)
+    runs-on: macos-latest
+    needs:
+      - goreleaser_test
+    steps:
+      - name: Download snapshot packages
+        uses: actions/download-artifact@v4
+        with:
+          name: dist-packages
+
+      - name: Smoke-test Darwin arm64 archive
+        run: |
+          set -euo pipefail
+          archive=$(find . -type f -name "*_Darwin_arm64.tar.gz" -print -quit)
+          if [ -z "$archive" ]; then
+            echo "no *_Darwin_arm64.tar.gz after artifact download" >&2
+            find . -type f -print >&2 || true
+            exit 1
+          fi
+          mkdir -p extract
+          tar -xzf "$archive" -C extract
+          ver=$(./extract/https-wrench --version 2>&1)
+          test -n "$ver"
+          echo "==> version: $ver"
+          ./extract/https-wrench --help >/dev/null
+          ./extract/https-wrench certinfo --help >/dev/null
+          ./extract/https-wrench requests --help >/dev/null
+          for f in \
+            extract/completions/https-wrench.bash \
+            extract/completions/https-wrench.fish \
+            extract/completions/https-wrench.zsh \
+            extract/manpages/https-wrench.1.gz \
+            extract/manpages/https-wrench-requests.1.gz \
+            extract/manpages/https-wrench-certinfo.1.gz \
+            extract/manpages/https-wrench-completion.1.gz \
+            extract/manpages/https-wrench-completion-bash.1.gz \
+            extract/manpages/https-wrench-completion-fish.1.gz \
+            extract/manpages/https-wrench-completion-zsh.1.gz; do
+            test -s "$f" || { echo "missing or empty archive file: $f" >&2; exit 1; }
+          done
+          echo "==> ok"
+
+  goreleaser:
+    if: startsWith(github.ref, 'refs/tags/')
+    name: GoReleaser release
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    needs:
+      - code-checks
+      - devenv_tests
+      - goreleaser_smoke
+      - goreleaser_smoke_macos
 
     steps:
       - name: Checkout
@@ -39,6 +277,12 @@ jobs:
 
       - name: Set up QEMU
         uses: docker/setup-qemu-action@c7c53464625b32c7a7e944ae62b3e17d2b600130 # v3.7.0
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Install Cosign
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
 
       - name: Login to GitHub Container Registry
         uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
@@ -60,3 +304,12 @@ jobs:
           workdir: .
         env:
           GITHUB_TOKEN: ${{ secrets.GH_GORELEASER_TOKEN }}
+
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            dist/*.deb
+            dist/*.rpm
+            dist/*.apk
+            dist/*_checksums.txt

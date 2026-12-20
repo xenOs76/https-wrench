@@ -21,20 +21,28 @@ import (
 	"github.com/xenos76/https-wrench/internal/requests"
 )
 
+// ReloadResult holds the parsed configurations and the SHA-256 hash of the exact bytes loaded.
+type ReloadResult struct {
+	Config   *Config
+	ReqMeta  *requests.RequestsMetaConfig
+	FileHash [32]byte
+}
+
 // Runner manages the execution loop, metric updates, and propagation for observability mode.
 type Runner struct {
-	mu             sync.RWMutex
-	cfg            Config
-	reqMeta        *requests.RequestsMetaConfig
-	metrics        *Metrics
-	server         *Server
-	exporters      []Exporter
-	out            io.Writer
-	logger         atomic.Pointer[slog.Logger]
-	configPath     string
-	lastConfigHash [32]byte
-	reloadFn       func() (*Config, *requests.RequestsMetaConfig, error)
-	intervalCh     chan time.Duration
+	mu               sync.RWMutex
+	cfg              Config
+	reqMeta          *requests.RequestsMetaConfig
+	metrics          *Metrics
+	server           *Server
+	exporters        []Exporter
+	out              io.Writer
+	logger           atomic.Pointer[slog.Logger]
+	configPath       string
+	lastConfigHash   [32]byte
+	reloadFn         func() (*Config, *requests.RequestsMetaConfig, error)
+	reloadWithHashFn func() (ReloadResult, error)
+	intervalCh       chan time.Duration
 }
 
 // NewRunner creates an initialized Runner instance.
@@ -133,6 +141,26 @@ func (r *Runner) SetReloader(configPath string, fn func() (*Config, *requests.Re
 
 	r.configPath = configPath
 	r.reloadFn = fn
+	r.reloadWithHashFn = nil
+
+	if configPath != "" {
+		if content, err := os.ReadFile(configPath); err == nil {
+			r.lastConfigHash = sha256.Sum256(content)
+		}
+	}
+}
+
+// SetReloaderWithHash configures a dynamic reload function that returns the SHA-256 hash of the exact bytes parsed.
+func (r *Runner) SetReloaderWithHash(
+	configPath string,
+	fn func() (ReloadResult, error),
+) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	r.configPath = configPath
+	r.reloadFn = nil
+	r.reloadWithHashFn = fn
 
 	if configPath != "" {
 		if content, err := os.ReadFile(configPath); err == nil {
@@ -146,11 +174,38 @@ func (r *Runner) Reload() error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
-	if r.reloadFn == nil {
+	if r.reloadWithHashFn == nil && r.reloadFn == nil {
 		return errors.New("observability: no reload function configured")
 	}
 
-	newCfg, newReqMeta, err := r.reloadFn()
+	var (
+		newCfg     *Config
+		newReqMeta *requests.RequestsMetaConfig
+		loadedHash [32]byte
+		hasHash    bool
+		err        error
+	)
+
+	if r.reloadWithHashFn != nil {
+		var res ReloadResult
+
+		res, err = r.reloadWithHashFn()
+		newCfg, newReqMeta, loadedHash = res.Config, res.ReqMeta, res.FileHash
+		hasHash = err == nil
+	} else {
+		var preHashOK bool
+
+		if r.configPath != "" {
+			if content, readErr := os.ReadFile(r.configPath); readErr == nil {
+				loadedHash = sha256.Sum256(content)
+				preHashOK = true
+			}
+		}
+
+		newCfg, newReqMeta, err = r.reloadFn()
+		hasHash = preHashOK && err == nil
+	}
+
 	if err != nil {
 		r.Logger().Error("configuration reload failed", "error", err)
 		return err
@@ -161,10 +216,8 @@ func (r *Runner) Reload() error {
 		return err
 	}
 
-	if r.configPath != "" {
-		if content, err := os.ReadFile(r.configPath); err == nil {
-			r.lastConfigHash = sha256.Sum256(content)
-		}
+	if hasHash {
+		r.lastConfigHash = loadedHash
 	}
 
 	r.Logger().Info("configuration reloaded successfully")
@@ -210,6 +263,12 @@ func (r *Runner) applyLoggingUpdate(newLogging LoggingConfig) {
 
 // applyNewConfig validates and applies reloaded configuration, rejecting runtime modifications to immutable settings.
 func (r *Runner) applyNewConfig(newCfg *Config, newReqMeta *requests.RequestsMetaConfig) error {
+	if newReqMeta != nil {
+		if err := requests.ValidateRequestConfigs(newReqMeta.Requests); err != nil {
+			return fmt.Errorf("observability: invalid requests config: %w", err)
+		}
+	}
+
 	if newCfg != nil {
 		if err := r.validateReloadConfig(newCfg); err != nil {
 			return err

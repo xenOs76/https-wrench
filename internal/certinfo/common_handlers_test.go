@@ -7,6 +7,7 @@ import (
 	"crypto/rand"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"encoding/pem"
 	"errors"
 	"math/big"
 	"testing"
@@ -15,6 +16,7 @@ import (
 	"github.com/alecthomas/assert/v2"
 	"github.com/google/go-cmp/cmp"
 	"github.com/stretchr/testify/require"
+	"github.com/youmark/pkcs8"
 )
 
 func TestCertinfo_GetRootCertsFromFile(t *testing.T) {
@@ -270,7 +272,7 @@ func TestCertinfo_GetKeyFromFile_inputReaderErrors(t *testing.T) {
 		{
 			desc:        "Encrypted broken RSA/4096 PKCS8 key import",
 			expectError: true,
-			expectMsg:   "PKCS8 decryption failed: pkcs8: incorrect password",
+			expectMsg:   "PKCS8 decryption failed: pkcs8: incorrect password (for ML-DSA keys, ensure RFC 9881 seed-only format: openssl pkey -provparam ml-dsa.output_formats=seed-only)",
 			keyFile:     RSASamplePKCS8EncBrokenPrivateKey,
 			needEnv:     true,
 			keyPw:       samplePrivateKeyPassword,
@@ -312,7 +314,7 @@ func TestCertinfo_GetKeyFromFile_inputReaderErrors(t *testing.T) {
 			desc:        "Encrypted broken ED25519 key import",
 			expectError: true,
 			keyFile:     ED25519SampleEncBrokenPrivateKey,
-			expectMsg:   "PKCS8 decryption failed: pkcs8: incorrect password",
+			expectMsg:   "PKCS8 decryption failed: pkcs8: incorrect password (for ML-DSA keys, ensure RFC 9881 seed-only format: openssl pkey -provparam ml-dsa.output_formats=seed-only)",
 			needEnv:     true,
 			keyPw:       samplePrivateKeyPassword,
 		},
@@ -594,6 +596,41 @@ func TestCertinfo_certMatchPrivateKey_mldsa(t *testing.T) {
 			assert.Equal(t, tt.match, match)
 		})
 	}
+}
+
+func TestCertinfo_ParsePrivateKey_encryptedMLDSA(t *testing.T) {
+	priv, err := mldsa.GenerateKey(mldsa.MLDSA65())
+	require.NoError(t, err)
+
+	pass := []byte("test-mldsa-passphrase")
+
+	encDER, err := pkcs8.MarshalPrivateKey(priv, pass, nil)
+	require.NoError(t, err)
+
+	encPEM := pem.EncodeToMemory(&pem.Block{
+		Type:  "ENCRYPTED PRIVATE KEY",
+		Bytes: encDER,
+	})
+
+	t.Run("valid passphrase", func(t *testing.T) {
+		t.Setenv(privateKeyPwEnvVar, string(pass))
+
+		got, err := ParsePrivateKey(encPEM, privateKeyPwEnvVar, inputReader)
+		require.NoError(t, err)
+
+		gotMLDSA, ok := got.(*mldsa.PrivateKey)
+		require.Truef(t, ok, "expected *mldsa.PrivateKey, got %T", got)
+		require.True(t, priv.Equal(gotMLDSA))
+	})
+
+	t.Run("wrong passphrase includes RFC 9881 seed-only hint", func(t *testing.T) {
+		t.Setenv(privateKeyPwEnvVar, "wrong-passphrase")
+
+		_, err := ParsePrivateKey(encPEM, privateKeyPwEnvVar, inputReader)
+		require.Error(t, err)
+		require.ErrorContains(t, err, "pkcs8: incorrect password")
+		require.ErrorContains(t, err, "ml-dsa.output_formats=seed-only")
+	})
 }
 
 func TestCertinfo_certMatchPrivateKey_matchTrue(t *testing.T) {

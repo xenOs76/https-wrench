@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -13,7 +14,6 @@ import (
 	"net/http"
 	"net/http/httputil"
 	"os"
-	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -46,18 +46,6 @@ const (
 	// DefaultRequestsConcurrency is the default number of concurrent requests.
 	DefaultRequestsConcurrency = 10
 )
-
-// defaultCurvePreferences lists Go 1.27 TLS hybrids plus classical fallbacks.
-// Explicit CurvePreferences keeps PQ on when GODEBUG=tlsmlkem=0 / tlssecpmlkem=0.
-var defaultCurvePreferences = []tls.CurveID{
-	tls.X25519MLKEM768,
-	tls.SecP256r1MLKEM768,
-	tls.SecP384r1MLKEM1024,
-	tls.X25519,
-	tls.CurveP256,
-	tls.CurveP384,
-	tls.CurveP521,
-}
 
 var allowedHTTPMethods = map[string]string{
 	"GET":     http.MethodGet,
@@ -135,6 +123,8 @@ type RequestConfig struct {
 	ResponseBodyMatchRegexp string `mapstructure:"responseBodyMatchRegexp"`
 	// ResponseBodyFailRegexp is a regular expression that causes the probe to fail if it matches the response body.
 	ResponseBodyFailRegexp string `mapstructure:"responseBodyFailRegexp"`
+	// ResponseBodySHA256 is an expected hex-encoded SHA-256 digest of the raw response body (binary-safe).
+	ResponseBodySHA256 string `mapstructure:"responseBodySHA256"`
 	// ResponseHeaderMatchRegexp is a map of header names to regular expressions that must match response headers.
 	ResponseHeaderMatchRegexp map[string]string `mapstructure:"responseHeaderMatchRegexp"`
 	// ResponseHeaderFailRegexp is a map of header names to regular expressions that fail the probe if matched.
@@ -182,6 +172,10 @@ type ResponseData struct {
 	ResponseBodyRegexpMatched bool
 	// ResponseBodyFailRegexpMatched indicates if the response body matched the configured fail regexp.
 	ResponseBodyFailRegexpMatched bool
+	// ResponseBodySHA256 is the lowercase hex-encoded SHA-256 digest computed over raw response body bytes.
+	ResponseBodySHA256 string
+	// ResponseBodySHA256Matched indicates if the response body SHA-256 matched the configured expected digest.
+	ResponseBodySHA256Matched bool
 	// ResponseHeaderMatchRegexpMatched indicates if response headers matched configured regexps.
 	ResponseHeaderMatchRegexpMatched *bool
 	// ResponseHeaderFailRegexpMatched indicates if response headers matched configured fail regexps.
@@ -282,6 +276,42 @@ func (r *RequestsMetaConfig) SetRequests(requests []RequestConfig) *RequestsMeta
 // Execute runs all configured HTTP requests and returns the structured Result and response map.
 func (r *RequestsMetaConfig) Execute(ctx context.Context) (*Result, map[string][]ResponseData, error) {
 	return r.ExecuteWithWriter(ctx, io.Discard)
+}
+
+const sha256HexLength = 64
+
+// ValidateResponseBodySHA256 checks that a configured responseBodySHA256 value is a 64-character hex string.
+// An empty string means no digest expectation is configured; whitespace-only or malformed values fail validation.
+func ValidateResponseBodySHA256(digest string) error {
+	if digest == "" {
+		return nil
+	}
+
+	trimmed := strings.TrimSpace(digest)
+	if len(trimmed) != sha256HexLength {
+		return fmt.Errorf("%w (%q)", ErrInvalidBodySHA256, digest)
+	}
+
+	if _, err := hex.DecodeString(trimmed); err != nil {
+		return fmt.Errorf("%w (%q): %w", ErrInvalidBodySHA256, digest, err)
+	}
+
+	return nil
+}
+
+// ValidateRequestConfigs validates request-level invariants across all configured requests.
+func ValidateRequestConfigs(requests []RequestConfig) error {
+	if err := validateUniqueRequestNames(requests); err != nil {
+		return err
+	}
+
+	for _, reqCfg := range requests {
+		if err := ValidateResponseBodySHA256(reqCfg.ResponseBodySHA256); err != nil {
+			return fmt.Errorf("request %q: %w", reqCfg.Name, err)
+		}
+	}
+
+	return nil
 }
 
 // validateUniqueRequestNames ensures that no two configured requests share the same name.
@@ -441,7 +471,7 @@ func (r *RequestsMetaConfig) ExecuteWithWriter(ctx context.Context, w io.Writer)
 		w = io.Discard
 	}
 
-	if err := validateUniqueRequestNames(r.Requests); err != nil {
+	if err := ValidateRequestConfigs(r.Requests); err != nil {
 		return nil, nil, err
 	}
 
@@ -580,9 +610,7 @@ func (r *RequestConfig) printTLSInfo(w io.Writer, tlsState *tls.ConnectionState)
 
 // NewRequestHTTPClient creates a new RequestHTTPClient with default transport settings.
 func NewRequestHTTPClient() *RequestHTTPClient {
-	tlsConfig := &tls.Config{
-		CurvePreferences: slices.Clone(defaultCurvePreferences),
-	}
+	tlsConfig := &tls.Config{}
 	httpClient := &http.Client{
 		Transport: &http.Transport{
 			ForceAttemptHTTP2:     true,

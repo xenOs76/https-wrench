@@ -20,6 +20,7 @@ This directory contains sample Grafana dashboards for monitoring [https-wrench](
   - **Traffic, Status Codes & Content Verification**:
     - Request throughput stacked by HTTP status codes (2xx, 3xx, 4xx, 5xx)
     - Response body regex matching verification state timeline (`MATCHED` vs `MISMATCH`)
+    - Response body SHA-256 digest verification state timeline (`MATCHED` vs `MISMATCH`)
     - Response payload size (transferred bytes)
   - **SSL / TLS Security & Certificate Lifecycle**:
     - Days until certificate expiration bar gauge with warning (<=30d) and critical (<=14d) thresholds

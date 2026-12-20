@@ -356,7 +356,13 @@ func tlsInfoNodes(info *TLSInfoSection) []view.Node {
 		return nodes
 	}
 
-	return append(nodes, protocolSupportSection(info), cipherSuiteSection(info))
+	nodes = append(nodes, protocolSupportSection(info))
+
+	if len(info.ProbedCurves) > 0 {
+		nodes = append(nodes, keyExchangeSection(info))
+	}
+
+	return append(nodes, cipherSuiteSection(info))
 }
 
 // negotiatedTLSSection formats the negotiated TLS protocol, cipher, and curve into a Section.
@@ -404,6 +410,42 @@ func protocolSupportSection(info *TLSInfoSection) view.Node {
 		Title: "Protocol Support Scan",
 		Level: 1,
 		Kids:  []view.Node{view.Table{Rows: protoRows}},
+	}
+}
+
+// keyExchangeSection formats probed PQ and classical key exchanges into a table Section.
+func keyExchangeSection(info *TLSInfoSection) view.Node {
+	curveRows := make([][]view.Cell, 0, len(info.ProbedCurves))
+
+	for _, pc := range info.ProbedCurves {
+		kindStr, kindTone := "Classical", view.ToneValue
+		if pc.PostQuantum {
+			kindStr, kindTone = "Post-Quantum", view.ToneNotice
+		}
+
+		statusStr, statusTone := "No", view.ToneBoolFalse
+		if pc.Error != "" {
+			statusStr, statusTone = "Indeterminate", view.ToneWarn
+		} else if pc.Supported {
+			statusStr, statusTone = "Yes", view.ToneBoolTrue
+		}
+
+		curveRows = append(curveRows, []view.Cell{
+			{Text: pc.Name, Tone: view.ToneKey},
+			{Text: kindStr, Tone: kindTone},
+			{Text: statusStr, Tone: statusTone},
+		})
+	}
+
+	return view.Section{
+		Title: "Key Exchange Scan",
+		Level: 1,
+		Kids: []view.Node{
+			view.Table{
+				Headers: []string{"Key Exchange", "Type", "Status"},
+				Rows:    curveRows,
+			},
+		},
 	}
 }
 

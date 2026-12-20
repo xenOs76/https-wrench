@@ -29,6 +29,7 @@ var (
 	ErrInvalidURI           = errors.New("invalid uri")
 	ErrInvalidTransportURL  = errors.New("failed to parse transport override url")
 	ErrDuplicateRequestName = errors.New("duplicate request name")
+	ErrInvalidBodySHA256    = errors.New("invalid responseBodySHA256: must be a 64-character hex string")
 )
 
 // EmptyArgError is returned when a required string argument is empty.
