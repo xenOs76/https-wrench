@@ -97,6 +97,10 @@ func responseNodes(resp ResponseResult) []view.Node {
 		kids = append(kids, node)
 	}
 
+	if node := bodySHA256Node(resp); node != nil {
+		kids = append(kids, node)
+	}
+
 	if node := headerMatchRegexpNode(resp); node != nil {
 		kids = append(kids, node)
 	}
@@ -251,6 +255,27 @@ func bodyFailRegexpNode(resp ResponseResult) view.Node {
 
 	return view.KV{
 		Key:   "BodyFailRegexpMatch",
+		Value: matchVal,
+		Tone:  matchTone,
+	}
+}
+
+// bodySHA256Node renders the BodySHA256Match status if SHA-256 body verification was enabled.
+func bodySHA256Node(resp ResponseResult) view.Node {
+	if resp.BodySHA256Matched == nil {
+		return nil
+	}
+
+	matchTone := view.ToneCrit
+	matchVal := "false"
+
+	if *resp.BodySHA256Matched {
+		matchTone = view.ToneBoolTrue
+		matchVal = "true"
+	}
+
+	return view.KV{
+		Key:   "BodySHA256Match",
 		Value: matchVal,
 		Tone:  matchTone,
 	}

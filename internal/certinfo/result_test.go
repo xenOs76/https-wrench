@@ -6,8 +6,11 @@ package certinfo
 
 import (
 	"bytes"
+	"crypto/ecdh"
+	"crypto/rand"
 	"crypto/x509"
 	"encoding/json"
+	"encoding/pem"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -65,4 +68,26 @@ func TestFromX509_NilSerialNumber(t *testing.T) {
 	info = FromX509(1, &x509.Certificate{})
 	require.Equal(t, 1, info.Index)
 	require.Empty(t, info.SerialNumber)
+}
+
+func TestPrivateKeyInfo_ECDH(t *testing.T) {
+	t.Parallel()
+
+	x25519Key, err := ecdh.X25519().GenerateKey(rand.Reader)
+	require.NoError(t, err)
+
+	der, err := x509.MarshalPKCS8PrivateKey(x25519Key)
+	require.NoError(t, err)
+
+	keyPEM := pem.EncodeToMemory(&pem.Block{
+		Type:  "PRIVATE KEY",
+		Bytes: der,
+	})
+
+	parsed, err := ParsePrivateKey(keyPEM, privateKeyPwEnvVar, inputReader)
+	require.NoError(t, err)
+
+	info := privateKeyInfo("x25519.key", parsed)
+	require.Equal(t, "ECDH", info.Type)
+	require.Equal(t, "X25519", info.Attributes["Curve"])
 }

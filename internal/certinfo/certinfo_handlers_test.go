@@ -640,3 +640,88 @@ func verifyPrintDataOutput(t *testing.T, got string, tt printDataTestCase) {
 		require.Contains(t, got, tt.tlsServerName)
 	}
 }
+
+func TestCertinfo_ProbeTLSInfo_probedCurves(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name          string
+		serverCurves  []tls.CurveID
+		wantSupported map[tls.CurveID]bool
+	}{
+		{
+			name:         "hybrid and pure MLKEM1024 with classical fallback",
+			serverCurves: []tls.CurveID{tls.X25519MLKEM768, tls.MLKEM1024, tls.X25519},
+			wantSupported: map[tls.CurveID]bool{
+				tls.X25519MLKEM768:    true,
+				tls.SecP256r1MLKEM768: false,
+				tls.MLKEM1024:         true,
+				tls.X25519:            true,
+				tls.CurveP521:         false,
+			},
+		},
+		{
+			name:         "classical only server",
+			serverCurves: []tls.CurveID{tls.X25519},
+			wantSupported: map[tls.CurveID]bool{
+				tls.X25519MLKEM768:     false,
+				tls.SecP256r1MLKEM768:  false,
+				tls.SecP384r1MLKEM1024: false,
+				tls.MLKEM1024:          false,
+				tls.X25519:             true,
+			},
+		},
+	}
+
+	for _, tc := range tests {
+		tt := tc
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			ts, err := tlstest.NewServer(tlstest.ServerConfig{
+				TLSCurvePreferences: tt.serverCurves,
+				ServerCertFile:      RSASampleCertBundleFile,
+				ServerKeyFile:       RSASampleCertKeyFile,
+			})
+			require.NoError(t, err)
+			t.Cleanup(ts.Close)
+
+			cc, err := New()
+			require.NoError(t, err)
+
+			cc.SetTLSInsecure(true).SetTLSInfoRequested(true)
+			require.NoError(t, cc.SetTLSEndpoint(t.Context(), ts.Listener.Addr().String()))
+			require.NoError(t, cc.ProbeTLSInfo(t.Context()))
+
+			assertProbedCurvesResult(t, cc, tt.wantSupported)
+		})
+	}
+}
+
+func assertProbedCurvesResult(t *testing.T, cc *Config, wantSupported map[tls.CurveID]bool) {
+	t.Helper()
+	require.Len(t, cc.ProbedCurves, len(probedCurveSpecs))
+
+	byID := make(map[tls.CurveID]ProbedCurve, len(cc.ProbedCurves))
+	for _, pc := range cc.ProbedCurves {
+		byID[tls.CurveID(pc.ID)] = pc
+	}
+
+	for curveID, want := range wantSupported {
+		got, ok := byID[curveID]
+		require.Truef(t, ok, "expected curve %s in ProbedCurves", curveID)
+		require.Equalf(t, want, got.Supported, "curve %s support mismatch", curveID)
+	}
+
+	require.True(t, byID[tls.X25519MLKEM768].PostQuantum)
+	require.True(t, byID[tls.MLKEM1024].PostQuantum)
+	require.False(t, byID[tls.X25519].PostQuantum)
+
+	var buf bytes.Buffer
+	require.NoError(t, cc.PrintDataWithOptions(&buf, view.Options{Plain: true}))
+
+	wantTokens := []string{"Key Exchange Scan", "X25519MLKEM768", "MLKEM1024", "Post-Quantum", "Classical"}
+	for _, want := range wantTokens {
+		require.Contains(t, buf.String(), want)
+	}
+}

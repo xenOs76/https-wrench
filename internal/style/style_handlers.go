@@ -2,13 +2,7 @@ package style
 
 import (
 	"bytes"
-	"crypto"
-	"crypto/ecdsa"
-	"crypto/ed25519"
-	"crypto/mldsa"
-	"crypto/rsa"
 	"fmt"
-	"io"
 	"strconv"
 	"strings"
 
@@ -17,7 +11,6 @@ import (
 	"github.com/alecthomas/chroma/v2/lexers"
 	"github.com/alecthomas/chroma/v2/styles"
 	"github.com/charmbracelet/lipgloss"
-	"github.com/charmbracelet/lipgloss/table"
 )
 
 // LgSprintf formats a string according to a pattern and applies a lipgloss style.
@@ -59,44 +52,6 @@ func BoolStyle(b bool) string {
 	}
 
 	return LgSprintf(BoolFalse, "false")
-}
-
-// PrintKeyInfoStyle prints formatted information about a private key (type, size, curve) to the provided writer.
-func PrintKeyInfoStyle(w io.Writer, privKey crypto.PrivateKey) {
-	sl := CertKeyP4.Render
-	sv := CertValue.Render
-	t := table.New().Border(lipgloss.HiddenBorder())
-
-	switch k := privKey.(type) {
-	case *rsa.PrivateKey:
-		t.Row(sl("Type"), sv("RSA"))
-
-		size := fmt.Sprintf("%d bits", k.N.BitLen())
-		t.Row(sl("Key Size"), sv(size))
-
-	case *ecdsa.PrivateKey:
-		t.Row(sl("Type"), sv("ECDSA"))
-
-		curve := k.Curve.Params().Name
-		t.Row(sl("Curve"), sv(curve))
-
-	case ed25519.PrivateKey:
-		t.Row(sl("Type"), sv("ED25519"))
-
-		size := fmt.Sprintf("%d bytes", len(k))
-		t.Row(sl("Key Size"), sv(size))
-
-	case *mldsa.PrivateKey:
-		t.Row(sl("Type"), sv("ML-DSA"))
-		t.Row(sl("Parameters"), sv(k.PublicKey().Parameters().String()))
-
-	default:
-		unknMsg := fmt.Sprintf("Unknown key type: %T", k)
-		t.Row(sv(unknMsg))
-	}
-
-	fmt.Fprintln(w, t.Render())
-	t.ClearRows()
 }
 
 // CodeSyntaxHighlight applies syntax highlighting to a code string using the default theme.

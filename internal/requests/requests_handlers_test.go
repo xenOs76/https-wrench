@@ -342,6 +342,19 @@ func TestRenderTLSData(t *testing.T) {
 				},
 			},
 			pool:        caCertPool,
+			wantCurveID: "CurveP384",
+		},
+		{
+			srvTLSCipherSuite:   tls.TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256,
+			srvTLSMaxVersion:    tls.VersionTLS12,
+			tlsCurvePreferences: []tls.CurveID{tls.X25519},
+			reqConf: RequestConfig{
+				Name: "X25519",
+				Hosts: []Host{
+					{Name: "example.com"},
+				},
+			},
+			pool:        caCertPool,
 			wantCurveID: "X25519",
 		},
 

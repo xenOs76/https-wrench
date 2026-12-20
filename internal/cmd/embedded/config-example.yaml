@@ -105,6 +105,9 @@ requests:
     ## responseBodyFailRegexp - A regular expression that causes the probe to fail if matched against the response body (negative matching).
     # responseBodyFailRegexp: ".*(error|fatal|fail).*"
 
+    ## responseBodySHA256 - Expected hex-encoded SHA-256 digest of the raw response body bytes (binary-safe).
+    # responseBodySHA256: "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+
     ## validStatusCodes - A list of HTTP status codes considered successful (defaults to 200..399 if omitted).
     # validStatusCodes:
     #   - 200

@@ -110,6 +110,10 @@ func certinfoTypedLeaf(err error) (string, bool) {
 		return tlsEp.Error(), true
 	}
 
+	if keyErr, ok := errors.AsType[*certinfo.PrivateKeyParseError](err); ok {
+		return keyErr.Error(), true
+	}
+
 	return "", false
 }
 

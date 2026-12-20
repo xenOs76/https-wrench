@@ -6,6 +6,7 @@ package certinfo
 
 import (
 	"crypto"
+	"crypto/ecdh"
 	"crypto/ecdsa"
 	"crypto/ed25519"
 	"crypto/mldsa"
@@ -83,6 +84,7 @@ type TLSInfoSection struct {
 	NegotiatedCipher   string          `json:"negotiatedCipher,omitempty"`
 	NegotiatedCurveID  string          `json:"negotiatedCurveId,omitempty"`
 	ProbedProtocols    map[string]bool `json:"probedProtocols,omitempty"`
+	ProbedCurves       []ProbedCurve   `json:"probedCurves,omitempty"`
 	ProbedCiphers      []ProbedCipher  `json:"probedCiphers,omitempty"`
 }
 
@@ -136,6 +138,7 @@ func (c *Config) BuildResult() (*Result, error) {
 			NegotiatedCipher:   c.NegotiatedCipher,
 			NegotiatedCurveID:  c.NegotiatedCurveID,
 			ProbedProtocols:    c.ProbedProtocols,
+			ProbedCurves:       c.ProbedCurves,
 			ProbedCiphers:      c.ProbedCiphers,
 		}
 	}
@@ -243,6 +246,9 @@ func privateKeyInfo(path string, privKey crypto.PrivateKey) *PrivateKeyInfo {
 	case ed25519.PrivateKey:
 		info.Type = "ED25519"
 		info.Attributes["Key Size"] = fmt.Sprintf("%d bytes", len(k))
+	case *ecdh.PrivateKey:
+		info.Type = "ECDH"
+		info.Attributes["Curve"] = fmt.Sprint(k.Curve())
 	case *mldsa.PrivateKey:
 		info.Type = "ML-DSA"
 		info.Attributes["Parameters"] = k.PublicKey().Parameters().String()

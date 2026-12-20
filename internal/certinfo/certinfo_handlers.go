@@ -18,17 +18,6 @@ import (
 	"github.com/xenos76/https-wrench/internal/view"
 )
 
-// defaultCurvePreferences lists Go 1.27 TLS hybrids plus classical fallbacks.
-// Explicit CurvePreferences keeps PQ on when GODEBUG=tlsmlkem=0 / tlssecpmlkem=0.
-var defaultCurvePreferences = []tls.CurveID{
-	tls.X25519MLKEM768,
-	tls.SecP256r1MLKEM768,
-	tls.SecP384r1MLKEM1024,
-	tls.X25519,
-	tls.CurveP256,
-	tls.CurveP384,
-}
-
 // PrintData writes collected certificate and key information to w via the console view sink.
 // Call ProbeTLSInfo before PrintData when TLSInfoRequested is set; PrintData does not probe
 // or re-read certificate files.
@@ -77,7 +66,6 @@ func (c *Config) GetRemoteCerts(ctx context.Context) error {
 	tlsConfig := &tls.Config{
 		RootCAs:            c.CACertsPool,
 		InsecureSkipVerify: c.TLSInsecure,
-		CurvePreferences:   slices.Clone(defaultCurvePreferences),
 	}
 
 	verifyName := c.TLSServerName
@@ -201,7 +189,78 @@ func (c *Config) probeCipher(ctx context.Context, suite *tls.CipherSuite) (bool,
 	return false, ""
 }
 
-// ProbeTLSInfo concurrently scans the endpoint for supported TLS versions and cipher suites.
+// curveProbeSpec defines a TLS key-exchange group probed during ProbeTLSInfo.
+type curveProbeSpec struct {
+	id          tls.CurveID
+	postQuantum bool
+}
+
+//nolint:gochecknoglobals // data-driven key-exchange probe list (PQ hybrids, pure ML-KEM, classical)
+var probedCurveSpecs = []curveProbeSpec{
+	{id: tls.X25519MLKEM768, postQuantum: true},
+	{id: tls.SecP256r1MLKEM768, postQuantum: true},
+	{id: tls.SecP384r1MLKEM1024, postQuantum: true},
+	{id: tls.MLKEM1024, postQuantum: true},
+	{id: tls.X25519, postQuantum: false},
+	{id: tls.CurveP256, postQuantum: false},
+	{id: tls.CurveP384, postQuantum: false},
+	{id: tls.CurveP521, postQuantum: false},
+}
+
+// probeCurve tests whether the TLS endpoint negotiates a specific key-exchange curve or PQ KEM.
+func (c *Config) probeCurve(ctx context.Context, curve tls.CurveID) bool {
+	tlsConfig := &tls.Config{
+		CurvePreferences:   []tls.CurveID{curve},
+		InsecureSkipVerify: true,
+	}
+
+	if c.TLSServerName != emptyString {
+		tlsConfig.ServerName = c.TLSServerName
+	} else if c.TLSEndpointHost != emptyString {
+		tlsConfig.ServerName = c.TLSEndpointHost
+	}
+
+	serverAddr := net.JoinHostPort(c.TLSEndpointHost, c.TLSEndpointPort)
+
+	conn, err := dialTLS(ctx, serverAddr, tlsConfig)
+	if err != nil {
+		return false
+	}
+
+	negotiated := conn.ConnectionState().CurveID
+	_ = conn.Close()
+
+	return negotiated == curve
+}
+
+// probeCurvesConcurrently probes all configured PQ and classical key exchanges in parallel.
+func (c *Config) probeCurvesConcurrently(ctx context.Context) []ProbedCurve {
+	results := make([]ProbedCurve, len(probedCurveSpecs))
+
+	var wg sync.WaitGroup
+
+	for i, spec := range probedCurveSpecs {
+		wg.Go(func() {
+			supported := false
+			if ctx.Err() == nil {
+				supported = c.probeCurve(ctx, spec.id)
+			}
+
+			results[i] = ProbedCurve{
+				ID:          uint16(spec.id),
+				Name:        spec.id.String(),
+				PostQuantum: spec.postQuantum,
+				Supported:   supported,
+			}
+		})
+	}
+
+	wg.Wait()
+
+	return results
+}
+
+// ProbeTLSInfo concurrently scans the endpoint for supported TLS versions, key exchanges, and cipher suites.
 func (c *Config) ProbeTLSInfo(ctx context.Context) error {
 	if c.TLSEndpoint == emptyString {
 		return nil
@@ -222,7 +281,14 @@ func (c *Config) ProbeTLSInfo(ctx context.Context) error {
 		c.ProbedProtocols[tlsVersionToString(v)] = supported
 	}
 
-	// 2. Probe ciphers concurrently
+	// 2. Probe key exchanges (PQ hybrids, pure ML-KEM, and classical curves)
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+
+	c.ProbedCurves = c.probeCurvesConcurrently(ctx)
+
+	// 3. Probe ciphers concurrently
 	suites := append(tls.CipherSuites(), tls.InsecureCipherSuites()...)
 
 	c.ProbedCiphers = c.probeCiphersConcurrently(ctx, suites)

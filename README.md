@@ -15,6 +15,18 @@ a reliable companion for mechanics of the World Wide Web.\
 `https-wrench` will, one day, have a place in the toolbox of whoever is about to migrate a DNS record from a webserver to a load
 balancer, reverse proxy, Ingress Gateway, CloudFront distribution.
 
+## Table of Contents
+
+- [How to use](#how-to-use)
+  - [HTTPS Wrench requests](#https-wrench-requests)
+    - [Continuous Observability & Synthetic Probing](#continuous-observability--synthetic-probing)
+  - [HTTPS Wrench certinfo](#https-wrench-certinfo)
+  - [HTTPS Wrench jwtinfo](#https-wrench-jwtinfo)
+  - [HTTPS Wrench jwks](#https-wrench-jwks)
+  - [HTTPS Wrench mcp](#https-wrench-mcp)
+- [Sample output](#sample-output)
+- [How to install](#how-to-install)
+
 ## How to use
 
 Check the help:
@@ -155,10 +167,14 @@ https-wrench requests --config https-wrench-sample-config.yaml --format json
 https-wrench requests --config https-wrench-observability-httpbin.yaml --observe --interval 30s
 ```
 
+<details>
+<summary>View Observability Features &amp; Exported Metrics</summary>
+
 - **Probe Health & Validation Rules**:
   - `validStatusCodes`: Define custom HTTP status codes considered successful (e.g. `[200, 204, 404]`), falling back to `200..399` when omitted.
   - `responseBodyMatchRegexp`: Regular expression that must match against the response body.
   - `responseBodyFailRegexp`: Regular expression that fails the probe if matched against the response body (negative matching).
+  - `responseBodySHA256`: Expected hex-encoded SHA-256 digest of the raw response body (binary-safe, e.g. for GPG keyrings or binary artifacts).
   - `responseHeaderMatchRegexp`: Key/value regular expression rules that response headers must satisfy.
   - `responseHeaderFailRegexp`: Key/value regular expression rules that fail the probe if matched.
 - **Structured Logging (`log/slog`)**:
@@ -174,6 +190,7 @@ https-wrench requests --config https-wrench-observability-httpbin.yaml --observe
   - `https_wrench_probe_success`, `https_wrench_probe_duration_seconds`, `https_wrench_probe_last_duration_seconds`
   - `https_wrench_probe_status_code`, `https_wrench_probe_requests_total`, `https_wrench_probe_response_size_bytes`
   - `https_wrench_probe_body_matches` (with `regexp` label and match state)
+  - `https_wrench_body_sha256_match` (1 for SHA-256 digest match, 0 for mismatch)
   - `https_wrench_ssl_tls_version_info`, `https_wrench_ssl_earliest_cert_expiry_seconds`
   - `https_wrench_ssl_cert_days_until_expiry`, `https_wrench_ssl_cert_valid`
   - `https_wrench_scrape_collector_duration_seconds`, `https_wrench_push_last_timestamp_seconds`, `https_wrench_push_errors_total`
@@ -187,6 +204,8 @@ https-wrench requests --config https-wrench-observability-httpbin.yaml --observe
   - [`assets/examples/https-wrench-alloy-local.yaml`](./assets/examples/https-wrench-alloy-local.yaml): Local Grafana Alloy push configuration.
 - **Grafana Dashboard**:
   - Production-ready Grafana dashboard available in [`assets/examples/dashboards/https-wrench.json`](./assets/examples/dashboards/https-wrench.json) (see the [Dashboards Guide](./assets/examples/dashboards/README.md)).
+
+</details>
 
 ### HTTPS Wrench certinfo
 
@@ -534,43 +553,59 @@ Binaries and packages are built for Linux and MacOS, `amd64` and `arm64`.
 
 </details>
 <details>
-<summary>APT</summary>
+<summary>APT (Debian / Ubuntu)</summary>
 
-### APT
+### APT (Debian / Ubuntu)
 
-Configure the repo the following way:
-
-```shell
-echo "deb [trusted=yes] https://repo.os76.xyz/apt stable main" | sudo tee /etc/apt/sources.list.d/os76.list
-```
-
-then:
+Configure the signed repository (see [repo.os76.xyz](https://repo.os76.xyz)):
 
 ```shell
+sudo install -d -m 0755 /etc/apt/keyrings
+curl -fsSL https://repo.os76.xyz/keys/os76-repo.gpg | sudo tee /etc/apt/keyrings/os76-repo.gpg >/dev/null
+cat <<'EOF' | sudo tee /etc/apt/sources.list.d/os76.sources >/dev/null
+Types: deb
+URIs: https://repo.os76.xyz/apt
+Suites: stable
+Components: main
+Signed-By: /etc/apt/keyrings/os76-repo.gpg
+EOF
 sudo apt-get update && sudo apt-get install -y https-wrench
 ```
 
 </details>
 <details>
-<summary>YUM</summary>
+<summary>YUM / DNF (RHEL / Rocky / Fedora)</summary>
 
-### YUM
+### YUM / DNF (RHEL / Rocky / Fedora)
 
-Configure the repo the following way:
+Configure the signed repository (see [repo.os76.xyz](https://repo.os76.xyz)):
 
 ```shell
-echo '[os76]
+cat <<'EOF' | sudo tee /etc/yum.repos.d/os76.repo >/dev/null
+[os76]
 name=OS76 Yum Repo
 baseurl=https://repo.os76.xyz/yum/$basearch/
 enabled=1
-gpgcheck=0
-repo_gpgcheck=0' | sudo tee /etc/yum.repos.d/os76.repo
+gpgcheck=1
+repo_gpgcheck=1
+gpgkey=https://repo.os76.xyz/keys/os76-repo.asc
+EOF
+sudo dnf makecache && sudo dnf install -y https-wrench
 ```
 
-then:
+</details>
+<details>
+<summary>APK (Alpine Linux)</summary>
+
+### APK (Alpine Linux)
+
+Configure the signed repository (see [repo.os76.xyz](https://repo.os76.xyz)):
 
 ```shell
-sudo yum install https-wrench
+sudo curl -fsSL https://repo.os76.xyz/keys/repo@os76.xyz.rsa.pub \
+  -o /etc/apk/keys/repo@os76.xyz.rsa.pub
+echo "https://repo.os76.xyz/apk" | sudo tee -a /etc/apk/repositories >/dev/null
+sudo apk update && sudo apk add https-wrench
 ```
 
 </details>
@@ -683,5 +718,23 @@ Or use a `flake.nix` like the one from the
 NixOS users could use a
 [flake like this](https://raw.githubusercontent.com/xenOs76/nixos-configs/refs/heads/main/flake.nix)
 to fetch the package.
+
+</details>
+
+<details>
+<summary>Verify Docker Image Signature</summary>
+
+### Verify Docker Image Signature
+
+Official container images published to GitHub Container Registry (`ghcr.io/xenos76/https-wrench`) can be verified with [Sigstore Cosign](https://docs.sigstore.dev/cosign/system_config/installation/) using keyless OIDC verification:
+
+```shell
+cosign verify \
+  --certificate-identity-regexp="^https://github\.com/(xenOs76|xenos76)/https-wrench/\.github/workflows/release\.yml@refs/tags/.*$" \
+  --certificate-oidc-issuer="https://token.actions.githubusercontent.com" \
+  ghcr.io/xenos76/https-wrench:latest
+```
+
+To verify a specific release tag (recommended), replace `:latest` with the target tag (for example `ghcr.io/xenos76/https-wrench:0.18.0`).
 
 </details>

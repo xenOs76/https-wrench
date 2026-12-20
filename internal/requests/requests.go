@@ -13,7 +13,6 @@ import (
 	"net/http"
 	"net/http/httputil"
 	"os"
-	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -46,18 +45,6 @@ const (
 	// DefaultRequestsConcurrency is the default number of concurrent requests.
 	DefaultRequestsConcurrency = 10
 )
-
-// defaultCurvePreferences lists Go 1.27 TLS hybrids plus classical fallbacks.
-// Explicit CurvePreferences keeps PQ on when GODEBUG=tlsmlkem=0 / tlssecpmlkem=0.
-var defaultCurvePreferences = []tls.CurveID{
-	tls.X25519MLKEM768,
-	tls.SecP256r1MLKEM768,
-	tls.SecP384r1MLKEM1024,
-	tls.X25519,
-	tls.CurveP256,
-	tls.CurveP384,
-	tls.CurveP521,
-}
 
 var allowedHTTPMethods = map[string]string{
 	"GET":     http.MethodGet,
@@ -135,6 +122,8 @@ type RequestConfig struct {
 	ResponseBodyMatchRegexp string `mapstructure:"responseBodyMatchRegexp"`
 	// ResponseBodyFailRegexp is a regular expression that causes the probe to fail if it matches the response body.
 	ResponseBodyFailRegexp string `mapstructure:"responseBodyFailRegexp"`
+	// ResponseBodySHA256 is an expected hex-encoded SHA-256 digest of the raw response body (binary-safe).
+	ResponseBodySHA256 string `mapstructure:"responseBodySHA256"`
 	// ResponseHeaderMatchRegexp is a map of header names to regular expressions that must match response headers.
 	ResponseHeaderMatchRegexp map[string]string `mapstructure:"responseHeaderMatchRegexp"`
 	// ResponseHeaderFailRegexp is a map of header names to regular expressions that fail the probe if matched.
@@ -182,6 +171,10 @@ type ResponseData struct {
 	ResponseBodyRegexpMatched bool
 	// ResponseBodyFailRegexpMatched indicates if the response body matched the configured fail regexp.
 	ResponseBodyFailRegexpMatched bool
+	// ResponseBodySHA256 is the lowercase hex-encoded SHA-256 digest computed over raw response body bytes.
+	ResponseBodySHA256 string
+	// ResponseBodySHA256Matched indicates if the response body SHA-256 matched the configured expected digest.
+	ResponseBodySHA256Matched bool
 	// ResponseHeaderMatchRegexpMatched indicates if response headers matched configured regexps.
 	ResponseHeaderMatchRegexpMatched *bool
 	// ResponseHeaderFailRegexpMatched indicates if response headers matched configured fail regexps.
@@ -580,9 +573,7 @@ func (r *RequestConfig) printTLSInfo(w io.Writer, tlsState *tls.ConnectionState)
 
 // NewRequestHTTPClient creates a new RequestHTTPClient with default transport settings.
 func NewRequestHTTPClient() *RequestHTTPClient {
-	tlsConfig := &tls.Config{
-		CurvePreferences: slices.Clone(defaultCurvePreferences),
-	}
+	tlsConfig := &tls.Config{}
 	httpClient := &http.Client{
 		Transport: &http.Transport{
 			ForceAttemptHTTP2:     true,

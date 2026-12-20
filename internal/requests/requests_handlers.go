@@ -3,7 +3,9 @@ package requests
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"crypto/tls"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -267,6 +269,13 @@ func (rd *ResponseData) ImportResponseBody() {
 		} else if re.Match(body) {
 			rd.ResponseBodyFailRegexpMatched = true
 		}
+	}
+
+	if expected := strings.TrimSpace(rd.Request.ResponseBodySHA256); expected != "" {
+		sum := sha256.Sum256(body)
+		actual := hex.EncodeToString(sum[:])
+		rd.ResponseBodySHA256 = actual
+		rd.ResponseBodySHA256Matched = strings.EqualFold(actual, expected)
 	}
 
 	rd.ResponseContentType, rd.ResponseBody = formatResponseBody(body, rd.Response.Header.Get("Content-Type"))

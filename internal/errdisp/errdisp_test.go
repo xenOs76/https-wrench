@@ -184,4 +184,17 @@ func TestFormat(t *testing.T) {
 		err := fmt.Errorf("failed to request refreshed token: %w", jwtinfo.ErrEmptyRequestValues)
 		require.Equal(t, jwtinfo.ErrEmptyRequestValues.Error(), Format(err))
 	})
+
+	t.Run("certinfo PrivateKeyParseError preserves hint over sentinel and cause", func(t *testing.T) {
+		t.Parallel()
+
+		err := &certinfo.PrivateKeyParseError{
+			Sentinel: certinfo.ErrUnsupportedKey,
+			Msg:      "x509: ML-DSA private keys with both seed and expanded key are not supported",
+			Err:      errors.New("inner"),
+		}
+		require.ErrorIs(t, err, certinfo.ErrUnsupportedKey)
+		require.Equal(t, err.Msg, FormatCause(err))
+		require.Equal(t, err.Msg, Format(err))
+	})
 }

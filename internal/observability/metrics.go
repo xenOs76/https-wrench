@@ -25,17 +25,19 @@ type Metrics struct {
 	reg *prometheus.Registry
 	cfg MetricsFilterConfig
 
-	probeSuccess       *prometheus.GaugeVec
-	probeDuration      *prometheus.HistogramVec
-	probeLastDuration  *prometheus.GaugeVec
-	probeStatusCode    *prometheus.GaugeVec
-	probeBodyMatches   *prometheus.GaugeVec
-	probeResponseSize  *prometheus.GaugeVec
-	probeRequestsTotal *prometheus.CounterVec
+	probeSuccess         *prometheus.GaugeVec
+	probeDuration        *prometheus.HistogramVec
+	probeLastDuration    *prometheus.GaugeVec
+	probeStatusCode      *prometheus.GaugeVec
+	probeBodyMatches     *prometheus.GaugeVec
+	probeBodySHA256Match *prometheus.GaugeVec
+	probeResponseSize    *prometheus.GaugeVec
+	probeRequestsTotal   *prometheus.CounterVec
 
 	sslEarliestExpiry  *prometheus.GaugeVec
 	sslDaysUntilExpiry *prometheus.GaugeVec
 	sslCertValid       *prometheus.GaugeVec
+	sslCertInfo        *prometheus.GaugeVec
 	sslTLSVersionInfo  *prometheus.GaugeVec
 
 	collectorDuration prometheus.Gauge
@@ -142,6 +144,14 @@ func (m *Metrics) initProbeMetrics() {
 		[]string{"request_name", "host", "uri", "regexp"},
 	)
 
+	m.probeBodySHA256Match = prometheus.NewGaugeVec(
+		prometheus.GaugeOpts{
+			Name: "https_wrench_body_sha256_match",
+			Help: "Whether response body matched expected SHA-256 digest (1 for match, 0 for mismatch).",
+		},
+		[]string{"request_name", "host", "uri"},
+	)
+
 	m.probeResponseSize = prometheus.NewGaugeVec(
 		prometheus.GaugeOpts{
 			Name: "https_wrench_probe_response_size_bytes",
@@ -184,6 +194,14 @@ func (m *Metrics) initSSLMetrics() {
 			Help: "Whether certificate is currently valid (1 for valid, 0 for expired/invalid).",
 		},
 		[]string{"request_name", "host", "chain_index"},
+	)
+
+	m.sslCertInfo = prometheus.NewGaugeVec(
+		prometheus.GaugeOpts{
+			Name: "https_wrench_ssl_cert_info",
+			Help: "Certificate public key and signature algorithm metadata (always 1).",
+		},
+		[]string{"request_name", "host", "chain_index", "public_key_algorithm", "signature_algorithm"},
 	)
 
 	m.sslTLSVersionInfo = prometheus.NewGaugeVec(
@@ -232,11 +250,13 @@ func (m *Metrics) registerAll(reg prometheus.Registerer) {
 		m.probeLastDuration,
 		m.probeStatusCode,
 		m.probeBodyMatches,
+		m.probeBodySHA256Match,
 		m.probeResponseSize,
 		m.probeRequestsTotal,
 		m.sslEarliestExpiry,
 		m.sslDaysUntilExpiry,
 		m.sslCertValid,
+		m.sslCertInfo,
 		m.sslTLSVersionInfo,
 		m.collectorDuration,
 		m.pushLastTimestamp,
@@ -327,21 +347,14 @@ func (m *Metrics) recordSingleResponse(
 
 	m.recordBodyMatch(reqName, parsedHost, parsedURI, respRes, rd)
 	m.recordBodyFailMatch(reqName, parsedHost, parsedURI, respRes, rd)
+	m.recordBodySHA256Match(reqName, parsedHost, parsedURI, respRes, rd)
 	m.recordHeaderMatches(reqName, parsedHost, parsedURI, respRes, rd)
 	m.recordResponseTLS(reqName, parsedHost, respRes, rd)
 }
 
 // isResponseHealthy determines whether an HTTP probe response meets success criteria.
 func isResponseHealthy(statusCode int, respRes requests.ResponseResult, rd requests.ResponseData) bool {
-	if respRes.Error != "" {
-		return false
-	}
-
-	if len(rd.Request.ValidStatusCodes) > 0 {
-		if !slices.Contains(rd.Request.ValidStatusCodes, statusCode) {
-			return false
-		}
-	} else if statusCode < 200 || statusCode >= 400 {
+	if respRes.Error != "" || !isStatusCodeHealthy(statusCode, rd.Request.ValidStatusCodes) {
 		return false
 	}
 
@@ -350,6 +363,10 @@ func isResponseHealthy(statusCode int, respRes requests.ResponseResult, rd reque
 	}
 
 	if respRes.BodyFailRegexpMatched != nil && *respRes.BodyFailRegexpMatched {
+		return false
+	}
+
+	if respRes.BodySHA256Matched != nil && !*respRes.BodySHA256Matched {
 		return false
 	}
 
@@ -362,6 +379,15 @@ func isResponseHealthy(statusCode int, respRes requests.ResponseResult, rd reque
 	}
 
 	return true
+}
+
+// isStatusCodeHealthy checks whether the HTTP status code is within validStatusCodes or the default 2xx/3xx range.
+func isStatusCodeHealthy(statusCode int, validCodes []int) bool {
+	if len(validCodes) > 0 {
+		return slices.Contains(validCodes, statusCode)
+	}
+
+	return statusCode >= 200 && statusCode < 400
 }
 
 // recordBodyMatch evaluates regex matching against the response body, updates the probeBodyMatches metric,
@@ -417,6 +443,34 @@ func (m *Metrics) recordBodyFailMatch(
 		"regexp", regexpPattern,
 		"matched", *respRes.BodyFailRegexpMatched,
 		"matched_value", matchedValue,
+	)
+}
+
+// recordBodySHA256Match updates the probeBodySHA256Match metric and logs digest verification details.
+func (m *Metrics) recordBodySHA256Match(
+	reqName, host, uri string,
+	respRes requests.ResponseResult,
+	rd requests.ResponseData,
+) {
+	if respRes.BodySHA256Matched == nil {
+		return
+	}
+
+	matchVal := 0.0
+	if *respRes.BodySHA256Matched {
+		matchVal = 1.0
+	}
+
+	m.probeBodySHA256Match.WithLabelValues(reqName, host, uri).Set(matchVal)
+
+	m.Logger().Debug(
+		"probe body sha256 match",
+		"request_name", reqName,
+		"host", host,
+		"uri", uri,
+		"expected", strings.ToLower(strings.TrimSpace(rd.Request.ResponseBodySHA256)),
+		"actual", respRes.BodySHA256,
+		"matched", *respRes.BodySHA256Matched,
 	)
 }
 
@@ -561,6 +615,12 @@ func (m *Metrics) recordSingleCertificate(reqName, host string, cert certinfo.Ce
 	m.sslCertValid.WithLabelValues(
 		reqName, host, chainIndexStr,
 	).Set(validVal)
+
+	if cert.PublicKeyAlgorithm != "" || cert.SignatureAlgorithm != "" {
+		m.sslCertInfo.WithLabelValues(
+			reqName, host, chainIndexStr, cert.PublicKeyAlgorithm, cert.SignatureAlgorithm,
+		).Set(1.0)
+	}
 
 	m.Logger().Debug(
 		"certificate subject details",

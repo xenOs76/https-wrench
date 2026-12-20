@@ -83,3 +83,26 @@ func (e *InvalidTLSEndpointError) Error() string {
 func (*InvalidTLSEndpointError) Is(target error) bool {
 	return target == ErrInvalidTLSEndpoint
 }
+
+// PrivateKeyParseError preserves actionable private-key decryption or format
+// details (such as RFC 9881 ML-DSA seed-only hints) across errdisp formatting.
+type PrivateKeyParseError struct {
+	Sentinel error
+	Msg      string
+	Err      error
+}
+
+// Error returns the actionable private-key parse message.
+func (e *PrivateKeyParseError) Error() string {
+	return e.Msg
+}
+
+// Unwrap returns the underlying parse/decryption error.
+func (e *PrivateKeyParseError) Unwrap() error {
+	return e.Err
+}
+
+// Is reports whether target matches the optional Sentinel.
+func (e *PrivateKeyParseError) Is(target error) bool {
+	return e.Sentinel != nil && target == e.Sentinel
+}
