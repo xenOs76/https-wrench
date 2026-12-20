@@ -422,6 +422,50 @@ func TestRunner_LoggingAndDynamicReload(t *testing.T) {
 	assert.Contains(t, textOutput, `msg="probe cycle completed"`)
 }
 
+func TestRunner_SetReloaderWithHash_RecordsLoadedHash(t *testing.T) {
+	t.Parallel()
+
+	tmpDir := t.TempDir()
+	cfgFile := filepath.Join(tmpDir, "config.yaml")
+	contentA := []byte("version: A\n")
+	contentB := []byte("version: B\n")
+
+	require.NoError(t, os.WriteFile(cfgFile, contentA, 0o600))
+
+	cfg := DefaultConfig()
+	cfg.Enabled = true
+	reqMeta, err := requests.NewRequestsMetaConfig()
+	require.NoError(t, err)
+
+	runner, err := NewRunner(cfg, reqMeta)
+	require.NoError(t, err)
+
+	// Simulate the callback loading contentB even though disk currently holds contentA.
+	runner.SetReloaderWithHash(cfgFile, func() (ReloadResult, error) {
+		newCfg := DefaultConfig()
+		newCfg.Enabled = true
+
+		newMeta, metaErr := requests.NewRequestsMetaConfig()
+		if metaErr != nil {
+			return ReloadResult{}, metaErr
+		}
+
+		return ReloadResult{
+			Config:   &newCfg,
+			ReqMeta:  newMeta,
+			FileHash: sha256.Sum256(contentB),
+		}, nil
+	})
+
+	require.NoError(t, runner.Reload())
+
+	runner.mu.RLock()
+	recorded := runner.lastConfigHash
+	runner.mu.RUnlock()
+
+	assert.Equal(t, sha256.Sum256(contentB), recorded)
+}
+
 type mockExporter struct {
 	name   string
 	err    error

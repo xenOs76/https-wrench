@@ -3,6 +3,7 @@ package cmd
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	_ "embed"
 	"fmt"
 	"net/http"
@@ -376,7 +377,7 @@ func TestLoadAndBuildObservabilityConfigs(t *testing.T) {
 	cmd.Flags().String("listen", "", "")
 
 	// 1. Non-existent file
-	_, _, err := loadAndBuildObservabilityConfigs("/non/existent/path.yaml", cmd, fileReader)
+	_, err := loadAndBuildObservabilityConfigs("/non/existent/path.yaml", cmd, fileReader)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "unable to read config file")
 
@@ -385,7 +386,7 @@ func TestLoadAndBuildObservabilityConfigs(t *testing.T) {
 	badYAML := filepath.Join(tmpDir, "bad.yaml")
 	require.NoError(t, os.WriteFile(badYAML, []byte("invalid: yaml: ["), 0o600))
 
-	_, _, err = loadAndBuildObservabilityConfigs(badYAML, cmd, fileReader)
+	_, err = loadAndBuildObservabilityConfigs(badYAML, cmd, fileReader)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "unable to read config file")
 
@@ -407,12 +408,13 @@ observability:
 `
 	require.NoError(t, os.WriteFile(goodYAML, []byte(content), 0o600))
 
-	obsCfg, reqMeta, err := loadAndBuildObservabilityConfigs(goodYAML, cmd, fileReader)
+	res, err := loadAndBuildObservabilityConfigs(goodYAML, cmd, fileReader)
 	require.NoError(t, err)
-	require.NotNil(t, obsCfg)
-	require.NotNil(t, reqMeta)
-	assert.Equal(t, 4, reqMeta.Concurrency)
-	assert.Len(t, reqMeta.Requests, 1)
+	require.NotNil(t, res.Config)
+	require.NotNil(t, res.ReqMeta)
+	assert.Equal(t, sha256.Sum256([]byte(content)), res.FileHash)
+	assert.Equal(t, 4, res.ReqMeta.Concurrency)
+	assert.Len(t, res.ReqMeta.Requests, 1)
 
 	// 4. Invalid Observability config (validation fails)
 	invalidObsYAML := filepath.Join(tmpDir, "invalid_obs.yaml")
@@ -429,6 +431,6 @@ observability:
 `
 	require.NoError(t, os.WriteFile(invalidObsYAML, []byte(invContent), 0o600))
 
-	_, _, err = loadAndBuildObservabilityConfigs(invalidObsYAML, cmd, fileReader)
+	_, err = loadAndBuildObservabilityConfigs(invalidObsYAML, cmd, fileReader)
 	require.Error(t, err)
 }
