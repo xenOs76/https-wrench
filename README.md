@@ -20,6 +20,7 @@ balancer, reverse proxy, Ingress Gateway, CloudFront distribution.
 - [How to use](#how-to-use)
   - [HTTPS Wrench requests](#https-wrench-requests)
     - [Continuous Observability & Synthetic Probing](#continuous-observability--synthetic-probing)
+    - [Kubernetes Deployment (Helm)](#kubernetes-deployment-helm)
   - [HTTPS Wrench certinfo](#https-wrench-certinfo)
   - [HTTPS Wrench jwtinfo](#https-wrench-jwtinfo)
   - [HTTPS Wrench jwks](#https-wrench-jwks)
@@ -206,6 +207,10 @@ https-wrench requests --config https-wrench-observability-httpbin.yaml --observe
   - Production-ready Grafana dashboard available in [`assets/examples/dashboards/https-wrench.json`](./assets/examples/dashboards/https-wrench.json) (see the [Dashboards Guide](./assets/examples/dashboards/README.md)).
 
 </details>
+
+#### Kubernetes Deployment (Helm)
+
+To deploy `https-wrench` in Kubernetes for continuous synthetic probing, see the companion Helm chart in [xenOs76/charts](https://github.com/xenOs76/charts).
 
 ### HTTPS Wrench certinfo
 
