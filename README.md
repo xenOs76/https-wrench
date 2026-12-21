@@ -285,7 +285,7 @@ Global Flags:
 Get info about a certificate and a key and see if their public keys match:
 
 ```shell
-❯ https-wrench certinfo \
+https-wrench certinfo \
   --cert-bundle rsa-pkcs8-crt.pem \
   --key-file rsa-pkcs8-plaintext-private-key.pem
 ```
@@ -293,7 +293,7 @@ Get info about a certificate and a key and see if their public keys match:
 Get info about a certificate exposed by a remote TLS endpoint:
 
 ```shell
-❯ https-wrench certinfo \
+https-wrench certinfo \
   --tls-endpoint repo.os76.xyz:443
 ```
 
@@ -302,7 +302,7 @@ validate it against a CA certificate and check if a specific privave key has
 been used to generate the certificate:
 
 ```shell
-❯ https-wrench certinfo \
+https-wrench certinfo \
   --tls-endpoint localhost:9443 \
   --ca-bundle rootCA.pem \
   --key-file key.pem
@@ -384,13 +384,13 @@ Global Flags:
 Decode a token from a file:
 
 ```shell
-❯ https-wrench jwtinfo --token-file mytoken.jwt
+https-wrench jwtinfo --token-file mytoken.jwt
 ```
 
 Request a token and save it to a file:
 
 ```shell
-❯ https-wrench jwtinfo \
+https-wrench jwtinfo \
   --request-url https://auth.example.com/token \
   --request-values-json '{"client_id":"foo"}' \
   --token-output-file ./token.jwt
@@ -399,7 +399,7 @@ Request a token and save it to a file:
 Request a token using key-value pairs:
 
 ```shell
-❯ https-wrench jwtinfo \
+https-wrench jwtinfo \
   --request-url https://auth.example.com/token \
   --request-values client_id=foo \
   --request-values client_secret=bar
@@ -408,7 +408,7 @@ Request a token using key-value pairs:
 Request a token, save it to a file, and keep it refreshed until interrupted:
 
 ```shell
-❯ https-wrench jwtinfo \
+https-wrench jwtinfo \
   --request-url https://auth.example.com/token \
   --request-values-json '{"client_id":"foo"}' \
   --token-output-file ./token.jwt \
@@ -457,7 +457,7 @@ Global Flags:
 Generate a JWKS with a SHA-256-derived KID:
 
 ```shell
-❯ https-wrench jwks --public-key-file public.pem
+https-wrench jwks --public-key-file public.pem
 ```
 
 ### HTTPS Wrench mcp
